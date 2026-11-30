@@ -8,7 +8,7 @@ const renderFrameMetrics = (() => {
   const dimensions={source:'源帧',mask:'掩膜',pose:'姿态',identity:'个体身份',head:'头尾',scale:'尺度'};
   const statuses={not_excluded:'未标记异常',excluded:'已排除',passed:'通过',rejected:'未通过',provisional_continuous:'暂定连续',reviewed_continuous:'独立复核后连续',contact_ambiguous:'虫间接触',post_contact_or_jump_unverified:'接触或跳变后待复核',jump_review:'跳变待复核',confirmed:'人工确认',candidate:'自动候选',unknown:'未知',supplied:'已提供标定',pixels:'未标定 · 像素模式', unverified_estimate:'估计待确认',legacy_unassessed:'旧结果未评估',missing:'未记录'};
   statuses.source_frame_excluded='源帧无效，本帧身份不作判断';
-  const values = [['length_um','体长','μm'],['area_um2','面积','μm²'],['volume_um3','体积（估算）','μm³'],['mean_width_um','平均体宽','μm'],['speed_um_s','质心速度','μm/s'],['head_angle_deg','头部弯曲角','°']];
+  const values = [['length_um','体长','μm'],['area_um2','面积','μm²'],['volume_um3','体积（估算）','μm³'],['midbody_width_um','中部体宽','μm'],['mean_width_um','平均体宽','μm'],['speed_um_s','质心速度','μm/s'],['head_angle_deg','头部弯曲角','°']];
   function draw(frame, force=false) {
     if (!timeline) return;
     frame = Math.max(0, Math.min(timeline.frame_count-1, frame));
@@ -35,7 +35,7 @@ const renderFrameMetrics = (() => {
       const pixel=row.measurement_mode==='pixels',key=pixel?originalKey.replace('_um','_px'):originalKey,unit=pixel?originalUnit.replace('μm','px'):originalUnit;
       const card = document.createElement('article'); card.className = 'frame-metric'+(row[key] === null?' missing':'');
       const label = document.createElement('span'); label.textContent = key==='area_um2'&&!row.identity_valid&&!row.quality?.legacy?'本帧轮廓面积':title;
-      const value = document.createElement('strong'); value.textContent = row[key] === null ? '—' : Number(row[key]).toLocaleString('zh-CN',{maximumFractionDigits:2});
+      const value = document.createElement('strong'); value.textContent = row[key] == null ? '—' : Number(row[key]).toLocaleString('zh-CN',{maximumFractionDigits:2});
       const suffix = document.createElement('small'); suffix.textContent = unit;
       card.append(label, value, suffix); el('frame-cards').append(card);
     }

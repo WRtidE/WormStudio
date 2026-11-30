@@ -28,6 +28,69 @@ test('unconfirmed masks do not trigger a measurement request',async()=>{
  const f=fixture();f.worm.confirmed=false;f.context.annotationPost=()=>{throw Error('should not request')};
  await f.run('calculateFrameMetrics()');f.run('refreshFrameMetrics()');assert.equal(f.nodes.get('#calculate-frame-metrics').disabled,true);
 });
+
+test('scrubbing reads previews only, then saves the old frame before switching once',async()=>{
+ const nodes=new Map();
+ const $=id=>{
+  if(!nodes.has(id))nodes.set(id,{value:'',checked:false,getContext:()=>({drawImage(){}})});
+  return nodes.get(id);
+ };
+ let finishDraft,finishPreview,handoff;
+ const calls=[];
+ const context=vm.createContext({$,state:{token:'old',frame:3,frame_count:12},step:2,
+  busy:false,saved:false,allowLeave:false,W:100,H:50,roi:[0,0,80,50],selected:1,
+  calibration:{frame:3,points:[[0,0],[50,0]],length_um:25},
+  frameMetricsScaleReady:()=>true,setBusy:v=>{context.busy=v;},say(){},
+  fetch:async url=>{calls.push(url);return {ok:true,blob:()=>new Promise(r=>{finishPreview=r;})};},
+  createImageBitmap:async()=>({close(){}}),draftSaver:{mark(){},flush:()=>new Promise(r=>{finishDraft=r;}),stop(){}},
+  annotationPost:async(url,body)=>{calls.push([url,body.frame]);return {token:'new'};},
+  window:{history:{replaceState:value=>{handoff=value.annotationSwitch;}}},
+  location:{reload:()=>calls.push('reload')}
+ });
+ const run=js=>vm.runInContext(js,context);
+ run(source.slice(source.indexOf('const anchorSlider='),source.indexOf("$('#pan-tool').onclick")));
+ $('#scale').value='0.5';
+ const preview=run('previewAnchor(6)');
+ await run('previewAnchor(9)');
+ assert.deepEqual(calls,['/api/head-preview?frame=6']);
+ const change=run('switchAnchor(9)');
+ await run('switchAnchor(8)');
+ finishPreview();await preview;
+ assert.notEqual($('#anchor-preview').hidden,false);
+ finishDraft();await change;
+ assert.deepEqual(calls,['/api/head-preview?frame=6',['/api/annotation-frame',9],'reload']);
+ assert.equal(handoff.token,'new');assert.equal(handoff.step,2);assert.equal(handoff.units.scale,'0.5');
+ assert.equal(handoff.units.calibration.frame,3);assert.equal(handoff.objects,undefined);
+});
+
+test('switching recognition frames carries calibration but restores only destination masks',async()=>{
+ const nodes=new Map(),$=id=>{if(!nodes.has(id))nodes.set(id,{dataset:{}});return nodes.get(id);};
+ const c=vm.createContext({$,state:{chamber_mode:true},step:1,objects:new Map(),selected:1,roi:null,
+  calibration:null,calibrationPending:false,scalePoints:[],scalePointMethod:'manual',poly:[],
+  modes:{sam_positive:true},empty:()=>({pixels:0}),decode:async mask=>({mask}),
+  active:()=>c.objects.get(c.selected),showStep:n=>{c.step=n;},setMode(){},refresh(){},draw(){},
+  say:(message,kind)=>{if(kind==='error')throw Error(message);},
+  createDraftAutosave:()=>({}),draftSaver:null,draftBody(){},measureCalibration(){},calibrationText:()=>'μm/px'
+ });
+ const run=js=>vm.runInContext(js,c);
+ for(const [start,end] of [['function selectObject','function chamberLabel'],['function newWorm','function add('],['function restoreUnits','async function saveDraft']]){
+  run(source.slice(source.indexOf(start),source.indexOf(end)));
+ }
+ const transition={step:2,regions:[[24,[12,0,80,40]]],selected:24,contrast:'edge_refine',
+  units:{pixelMode:false,scale:'0.75',calibration:{frame:3,points:[[0,0],[20,0]],length_um:15},scalePoints:[[0,0],[20,0]]}};
+ let body=null;
+ c.fetch=async()=>({ok:true,json:async()=>({body})});c.transition=transition;
+ await run('initDrafts(transition)');
+ assert.equal(c.step,2);assert.equal(c.selected,24);assert.equal($('#scale').value,'0.75');
+ assert.equal(c.objects.get(24).confirmed,false);assert.equal(c.objects.get(24).area,0);
+ assert.deepEqual(c.roi,[12,0,80,40]);
+ body={objects:[[24,{mask:'target-mask',confirmed:true}]],selected:24,roi:[11,0,81,41],
+  step:1,mode:'view',scale:'1',pixelMode:true,trackingContrast:'none'};
+ await run('initDrafts(transition)');
+ assert.equal(c.step,2);assert.equal(c.objects.get(24).mask.mask,'target-mask');
+ assert.equal(c.objects.get(24).confirmed,true);assert.equal(c.calibration.frame,3);
+ assert.equal($('#pixel-mode').checked,false);assert.deepEqual(c.roi,[11,0,81,41]);
+});
 test('confirmation starts on the active chamber and switches measurements without switching the annotation target',async()=>{
  const f=fixture(),c=f.context,calls=[];
  c.state.chamber_mode=true;c.step=3;c.selected=24;c.objects.clear();

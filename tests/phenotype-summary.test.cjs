@@ -8,8 +8,8 @@ const metrics=require('../web/phenotype-results.js');
 const metric=(key,value,extra={})=>({key,value,label:'原名称',unit:'μm',status:value===null?'missing':'measured',group:'growth',...extra});
 const worm=(id,values)=>({worm_id:id,frames:120,valid_frames:100,mask_valid_frames:110,metrics:values});
 test('exactly four aggregate metrics lead the page, preserving zero and missing values',()=>{
- const result=metrics.core(worm(1,[metric('median_length_um',505),metric('mean_width_um',30),metric('mean_speed_um_s',0)]));
- assert.deepEqual(result.map(metrics.label),['中位体长','平均体宽','平均运动速度','中位身体伸展度']);
+ const result=metrics.core(worm(1,[metric('median_length_um',505),metric('median_midbody_width_um',36),metric('mean_width_um',30),metric('mean_speed_um_s',0)]));
+ assert.deepEqual(result.map(metrics.label),['中位体长','中部体宽','平均运动速度','中位身体伸展度']);
  assert.equal(result[2].value,0);assert.equal(result[3].value,null);
 });
 test('pixel units remain pixels and explanations retain observation coverage',()=>{

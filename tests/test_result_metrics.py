@@ -30,13 +30,15 @@ class PhenotypeResultTests(unittest.TestCase):
 
     def test_unconfirmed_head_and_short_video_are_unavailable_not_zero(self):
         row=dict(worm_id=2,frames=12,valid_frames=12,mask_valid_frames=12,
-                 median_length_um=666,median_area_um2=24812,median_volume_estimate_um3=694773,
+                 median_length_um=666,mean_width_um=37,median_area_um2=24812,median_volume_estimate_um3=694773,
                  mean_speed_um_s=41,head_status='unconfirmed_A_B_endpoints',
                  head_candidate_amplitude_deg=None,directional_bends_per_min=None,
                  activity_class_provisional='B',movement_state_counts={'moving_head_unconfirmed':12})
         result=self.present(row)
         metrics={r['key']:r for r in result['metrics']}
-        self.assertEqual(len(metrics),21)
+        self.assertEqual(len(metrics),22)
+        self.assertEqual(metrics['mean_width_um']['value'],37)
+        self.assertIsNone(metrics['median_midbody_width_um']['value'])
         self.assertIsNone(metrics['median_width_um']['value'])
         self.assertIsNone(metrics['median_width_um']['valid_frames'])
         self.assertEqual(metrics['median_area_um2']['unit'],'μm²')

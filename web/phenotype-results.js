@@ -1,8 +1,8 @@
 'use strict';
 const SummaryMetrics=(()=>{
  const canonical=key=>String(key).replace(/_px/g,'_um');
- const labels={median_length_um:'中位体长',mean_width_um:'平均体宽',median_width_um:'中位体宽',median_area_um2:'中位面积',median_volume_estimate_um3:'中位体积估算',mean_speed_um_s:'平均运动速度',median_body_extension:'中位身体伸展度',median_length_width_ratio:'中位长宽比',median_midbody_abs_curvature_per_um:'中位中段曲率'};
- const coreKeys=['median_length_um','mean_width_um','mean_speed_um_s','median_body_extension'];
+ const labels={median_midbody_width_um:'中部体宽',median_length_um:'中位体长',mean_width_um:'平均体宽',median_width_um:'中位体宽',median_area_um2:'中位面积',median_volume_estimate_um3:'中位体积估算',mean_speed_um_s:'平均运动速度',median_body_extension:'中位身体伸展度',median_length_width_ratio:'中位长宽比',median_midbody_abs_curvature_per_um:'中位中段曲率'};
+ const coreKeys=['median_length_um','median_midbody_width_um','mean_speed_um_s','median_body_extension'];
  const numeric=value=>value!==null&&value!==undefined&&value!==''&&typeof value!=='boolean'&&Number.isFinite(Number(value));
  const number=(value,digits=3)=>numeric(value)?Number(value).toLocaleString('zh-CN',{maximumFractionDigits:digits}):'—';
  const label=metric=>labels[canonical(metric.key)]||metric.label;
@@ -101,7 +101,7 @@ const renderPhenotypes=(()=>{
  function comparison(){
   const panel=el('summary-comparison');panel.hidden=current.worms.length<2;
   const table=el('summary-comparison-table');table.replaceChildren();if(panel.hidden)return;
-  const keys=['median_length_um','mean_width_um','mean_speed_um_s','median_body_extension','median_area_um2','path_length_um'];
+  const keys=[...SummaryMetrics.coreKeys,'median_area_um2','path_length_um'];
   const metrics=keys.map(key=>current.worms.map(w=>SummaryMetrics.find(w,key)).find(Boolean)).filter(Boolean);
   const header=add(add(table,'thead','',''),'tr','','');add(header,'th','','线虫');for(const metric of metrics)add(header,'th','',label(metric)+(metric.unit?` (${metric.unit})`:''));
   const body=add(table,'tbody','','');
@@ -139,7 +139,7 @@ const renderPhenotypes=(()=>{
  function drawTrend(){
   if(!current||!el('summary-trends').open)return;
   const pixel=current.measurement_mode==='pixels',kind=el('summary-trend-metric').value||'length';
-  const spec={length:['length_'+(pixel?'px':'um'),'体长',pixel?'px':'μm'],speed:['speed_'+(pixel?'px':'um')+'_s','运动速度',pixel?'px/s':'μm/s'],width:['mean_width_'+(pixel?'px':'um'),'平均体宽',pixel?'px':'μm']}[kind];
+  const spec={length:['length_'+(pixel?'px':'um'),'体长',pixel?'px':'μm'],speed:['speed_'+(pixel?'px':'um')+'_s','运动速度',pixel?'px/s':'μm/s'],midbody_width:['midbody_width_'+(pixel?'px':'um'),'中部体宽',pixel?'px':'μm'],width:['mean_width_'+(pixel?'px':'um'),'平均体宽',pixel?'px':'μm']}[kind];
   const points=SummaryMetrics.series(timeline,selected,spec[0]),valid=points.filter(p=>p.value!==null),chart=el('summary-trend-chart');chart.replaceChildren();
   if(!valid.length){el('summary-trend-note').textContent=timeline?'该指标暂无可靠的逐帧数据。':'正在读取逐帧指标…';return;}
   let min=Infinity,max=-Infinity;for(const point of valid){min=Math.min(min,point.value);max=Math.max(max,point.value);}const nonnegative=min>=0,padding=Math.max((max-min)*.12,Math.abs(max)*.03,1e-6);min-=padding;max+=padding;if(kind==='speed'&&nonnegative)min=0;

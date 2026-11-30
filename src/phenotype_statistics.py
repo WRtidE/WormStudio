@@ -7,7 +7,7 @@ import numpy as np
 from quality_schema import flag, permissions
 
 
-VERSION = 'wormstudio-phenotypes-v7'
+VERSION = 'wormstudio-phenotypes-v8'
 
 
 def angular_half_span(angles):

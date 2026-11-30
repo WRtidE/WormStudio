@@ -165,6 +165,8 @@ class CurrentPipelineTests(unittest.TestCase):
         self.assertEqual(row['length_valid_frames'], self.source['frames'])
         self.assertAlmostEqual(row['median_length_um']/(2*a*scale), 1, delta=.01)
         self.assertAlmostEqual(row['median_area_um2'], mask.sum()*scale**2)
+        self.assertEqual(row['midbody_width_valid_frames'], self.source['frames'])
+        self.assertAlmostEqual(row['median_midbody_width_um'], 2*b*scale, delta=1.1*scale)
         self.assertAlmostEqual(row['median_width_um']/(np.pi*b/2*scale), 1, delta=.035)
         self.assertAlmostEqual(row['median_volume_estimate_um3']/(4*np.pi*a*b*b/3*scale**3), 1, delta=.045)
         self.assertAlmostEqual(row['mean_speed_um_s'], shift*scale*self.source['fps'], places=5)
@@ -207,7 +209,7 @@ class CurrentPipelineTests(unittest.TestCase):
         hidden=records[5]
         self.assertTrue(hidden['endpoint_a_inferred'] or hidden['endpoint_b_inferred'])
         self.assertGreater(hidden['length_estimate_um'],0)
-        for field in ('length_um','mean_width_um','volume_estimate_um3'):
+        for field in ('length_um','mean_width_um','midbody_width_um','volume_estimate_um3'):
             self.assertIsNone(hidden[field])
         self.assertTrue(hidden['display_valid'])
         self.assertNotIn('length_outlier',hidden['quality_reason'])

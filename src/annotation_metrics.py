@@ -6,7 +6,7 @@ import cv2
 import numpy as np
 from scipy import ndimage
 
-VERSION = 'annotation-frame-metrics-v2'
+VERSION = 'annotation-frame-metrics-v3'
 
 
 def measure_mask(mask, *, frame, worm_id, measurement_mode, scale_um_per_px=None, origin=(0, 0)):
@@ -25,7 +25,7 @@ def measure_mask(mask, *, frame, worm_id, measurement_mode, scale_um_per_px=None
     if mask.ndim != 2 or area < 20:
         raise ValueError('请先确认面积足够的虫体轮廓。')
     row = dict(mask_valid=True, centerline_valid=True)
-    values = dict(length=None, width=None, area=float(area * scale ** 2),
+    values = dict(length=None, midbody_width=None, width=None, area=float(area * scale ** 2),
                   extension=None, ratio=None, volume=None)
     line, reason, ignored = None, '', 0
     labels, count = ndimage.label(mask, structure=np.ones((3, 3)))
@@ -51,19 +51,22 @@ def measure_mask(mask, *, frame, worm_id, measurement_mode, scale_um_per_px=None
                 reason = '此帧中线存在折叠或交叉，需要结合前后帧分析。'
             elif ignored:
                 reason = f'中线按主体提取；另有 {ignored} 个离散像素，面积仍包含全部标注轮廓。'
-    center = None
+    center = section = None
     if line is not None:
         bounds = cv2.boundingRect(pose_mask.view(np.uint8))
-        width_px, volume_px3 = silhouette_dimensions(pose_mask, line, bounds)
+        dimensions = silhouette_dimensions(pose_mask, line, bounds)
+        section = dimensions.midbody_section
         length = float(np.linalg.norm(np.diff(line, axis=0), axis=1).sum() * scale)
-        width = width_px * scale
+        width = dimensions.mean_width * scale
         row.update(length_um=length, mean_width_um=width)
         measure_posture(row, line, scale)
         center = arc_midpoint(line)
-        values.update(length=length, width=width, extension=row['body_extension'],
+        values.update(length=length, midbody_width=dimensions.midbody_width * scale,
+                      width=width, extension=row['body_extension'],
                       ratio=length / width if width > 0 else None,
-                      volume=volume_px3 * scale ** 3)
-    specs = [('length', '当前帧体长', unit), ('width', '当前帧平均体宽', unit),
+                      volume=dimensions.volume * scale ** 3)
+    specs = [('length', '当前帧体长', unit), ('midbody_width', '当前帧中部体宽', unit),
+             ('width', '当前帧平均体宽', unit),
              ('area', '当前帧面积', unit+'²'), ('extension', '当前帧身体伸展度', ''),
              ('ratio', '当前帧长宽比', ''), ('volume', '当前帧体积估算', unit+'³')]
     return dict(version=VERSION, scope='annotation_frame', frame=frame, worm_id=worm_id,
@@ -75,7 +78,8 @@ def measure_mask(mask, *, frame, worm_id, measurement_mode, scale_um_per_px=None
                                                 '轮廓触及边界，仅为可见部分面积。' if key == 'area' and reason.startswith('虫体触及') else ''))
                          for key, label, suffix in specs],
                 centerline=(line + origin).tolist() if line is not None else [],
-                body_center=(center + origin).tolist() if center is not None else None)
+                body_center=(center + origin).tolist() if center is not None else None,
+                midbody_section=(section + origin).tolist() if section is not None else None)
 
 
 def measure_annotation(annotation, body):

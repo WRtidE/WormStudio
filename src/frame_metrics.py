@@ -34,6 +34,7 @@ def present_frame(row):
         head_anchor_conflict=flag(row,'head_anchor_conflict'),head_reason=row.get('head_reason',''),
         length_um=value('length_um', posture), area_um2=value('area_um2', mask),
         volume_um3=value('volume_estimate_um3', allowed['volume']),
+        midbody_width_um=value('midbody_width_um', posture),
         mean_width_um=value('mean_width_um', posture), speed_um_s=value('speed_um_s', allowed['motion']),
         length_width_ratio=value('length_width_ratio', posture), speed_bl_s=value('speed_bl_s', allowed['motion']),
         body_extension=value('body_extension', posture),
@@ -130,6 +131,7 @@ def present_frame(row):
         result['identity_note']='本段可连续测量。与其他片段是否为同一条虫，仍待确认。'
     if result['measurement_mode'] == 'pixels':
         for field, source, gate in [('length_px','length_px',posture),('area_px2','area_px2',mask),
+                ('midbody_width_px','midbody_width_px',posture),
                 ('volume_px3','volume_estimate_px3',allowed['volume']),('mean_width_px','mean_width_px',posture),
                 ('speed_px_s','speed_px_s',allowed['motion'])]:
             result[field] = value(source,gate)
@@ -180,6 +182,7 @@ def load_frame_metrics(path, fps, count, trend_only=False):
                 unit = 'px' if row.get('measurement_mode') == 'pixels' else 'um'
                 data = {'worm_id': worm}
                 for field, gate in [(f'length_{unit}', 'posture'), (f'mean_width_{unit}', 'posture'),
+                                    (f'midbody_width_{unit}', 'posture'),
                                     (f'speed_{unit}_s', 'motion')]:
                     data[field] = number(row.get(field)) if allowed[gate] else None
             else:

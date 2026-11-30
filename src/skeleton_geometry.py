@@ -1,5 +1,6 @@
 """Shared skeleton extraction, arc sampling, and volume geometry."""
 import math
+from typing import NamedTuple
 
 import numpy as np
 from scipy import ndimage
@@ -92,21 +93,39 @@ def frustum_volume(points,radius):
     return float(np.sum(np.pi*ds*(radius[:-1]**2+radius[:-1]*radius[1:]+radius[1:]**2)/3))
 
 
+class SilhouetteDimensions(NamedTuple):
+    mean_width: float = np.nan
+    volume: float = np.nan
+    midbody_width: float = np.nan
+    midbody_section: np.ndarray | None = None
+
+
 def silhouette_dimensions(mask, points, bounds):
-    """Arc-average transverse width and integrate circular frusta, in pixel units."""
+    """Measure transverse sections of the silhouette in pixel coordinates."""
     x, y, w, h = bounds
     patch = np.pad(mask[y:y+h, x:x+w].astype(np.float32), 1)
     stations = points - [x-1, y-1]
     # A short chord stabilizes normals against a one-pixel staircase in the axis.
     index = np.arange(len(points))
     tangent = points[np.minimum(index+2, index[-1])] - points[np.maximum(index-2, 0)]
+    steps = np.linalg.norm(np.diff(points, axis=0), axis=1)
+    arc = np.r_[0., np.cumsum(steps)]
+    # Sample the actual arc midpoint and its local chord, even on a nonuniform path.
+    positions = arc[-1] * np.array([.48, .50, .52])
+    before_mid, mid, after_mid = np.column_stack([np.interp(positions, arc, axis) for axis in points.T])
+    stations = np.vstack((stations, mid - [x-1, y-1]))
+    tangent = np.vstack((tangent, after_mid - before_mid))
     norms = np.linalg.norm(tangent, axis=1)
-    if np.any(norms == 0):
-        return np.nan, np.nan
-    normals = np.column_stack((-tangent[:, 1], tangent[:, 0])) / norms[:, None]
+    # The last station is the extra midbody section, separate from the volume profile.
+    if np.any(norms[:-1] == 0):
+        return SilhouetteDimensions()
+    normals = np.column_stack((-tangent[:, 1], tangent[:, 0])) / np.where(norms > 0, norms, 1)[:, None]
     center = ndimage.map_coordinates(patch, stations.T[::-1], order=1)
-    if np.any(center[1:-1] < .5):
-        return np.nan, np.nan
+    profile_center = center[:-1]
+    if np.any(profile_center[1:-1] < .5):
+        return SilhouetteDimensions()
+    if norms[-1] == 0:
+        center[-1] = 0  # The midpoint has no defined normal.
     # Trace both normals to the first half-intensity crossing. Nearby sections
     # of a curved body beyond that crossing do not contribute to the width.
     origins = np.tile(stations, (2, 1))
@@ -125,10 +144,14 @@ def silhouette_dimensions(mask, points, bounds):
         distances[pending[found]] = offsets[before] + .5 * (a-.5) / (a-b)
         pending = pending[~crossed]
         offsets += 16
-    width = distances.reshape(2, -1).sum(axis=0)
-    steps = np.linalg.norm(np.diff(points, axis=0), axis=1)
+    positive, negative = distances.reshape(2, -1)
+    width = positive[:-1] + negative[:-1]
     average = np.dot(steps, (width[1:] + width[:-1]) / 2) / steps.sum()
-    return float(average), frustum_volume(points, width / 2)
+    volume = frustum_volume(points, width / 2)
+    if center[-1] < .5:
+        return SilhouetteDimensions(float(average), volume)
+    section = np.stack((mid + positive[-1] * normals[-1], mid - negative[-1] * normals[-1]))
+    return SilhouetteDimensions(float(average), volume, float(positive[-1] + negative[-1]), section)
 
 
 def sampled(points):

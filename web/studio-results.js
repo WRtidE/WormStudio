@@ -23,7 +23,7 @@ window.StudioResults = (() => {
     crossing_without_two_reliable_anchors:'缺少自交前后的可靠姿态', ambiguous_branch_pairing:'自交走向无法唯一确定',
     unresolved_self_contact_or_missing_tips:'自接触或端点不可见'};
   const metrics = [['length_um','体长','μm'],['area_um2','面积','μm²'],['volume_um3','体积估算','μm³'],
-    ['mean_width_um','平均体宽','μm'],['body_extension','身体伸展度',''],
+    ['midbody_width_um','中部体宽','μm'],['mean_width_um','平均体宽','μm'],['body_extension','身体伸展度',''],
     ['length_width_ratio','长宽比',''],['speed_bl_s','体长归一化速度','体长/s'],
     ['midbody_abs_curvature_per_um','中段绝对曲率','μm⁻¹'],['speed_um_s','质心速度','μm/s'],['head_angle_deg','头部弯曲角','°']];
   let latest = null, key = '', timeline = null, worm = null, position = 0, pending = null;

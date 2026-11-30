@@ -42,17 +42,17 @@ class AnnotationMetricTests(unittest.TestCase):
         self.assertEqual(values['area'], int(np.count_nonzero(self.mask)))
         self.assertEqual(result['scope'], 'annotation_frame')
         self.assertEqual(result['frame'], 7)
-        self.assertEqual(set(values), {'length', 'width', 'area', 'extension', 'ratio', 'volume'})
+        self.assertEqual(set(values), {'length', 'midbody_width', 'width', 'area', 'extension', 'ratio', 'volume'})
         mid = np.rint(result['body_center']).astype(int)
         self.assertTrue(self.mask[mid[1], mid[0]])
 
     def test_scale_powers_and_pixel_units_are_consistent(self):
         a, b = self.values(self.measure()), self.values(self.measure(scale=2))
-        for key, power in [('length', 1), ('width', 1), ('area', 2), ('volume', 3), ('ratio', 0), ('extension', 0)]:
+        for key, power in [('length', 1), ('midbody_width', 1), ('width', 1), ('area', 2), ('volume', 3), ('ratio', 0), ('extension', 0)]:
             self.assertAlmostEqual(b[key], a[key] * 2 ** power)
         pixel = self.measure(mode='pixels', scale=None)
         self.assertEqual(self.values(pixel), a)
-        self.assertEqual([m['unit'] for m in pixel['metrics']], ['px', 'px', 'px²', '', '', 'px³'])
+        self.assertEqual([m['unit'] for m in pixel['metrics']], ['px', 'px', 'px', 'px²', '', '', 'px³'])
         self.assertIsNone(pixel['scale_um_per_px'])
         json.dumps(pixel, allow_nan=False)
 
@@ -64,11 +64,29 @@ class AnnotationMetricTests(unittest.TestCase):
                 angle = np.deg2rad(degrees)
                 u = x*np.cos(angle) + y*np.sin(angle)
                 v = -x*np.sin(angle) + y*np.cos(angle)
-                values = self.values(self.measure((u/a)**2 + (v/b)**2 <= 1))
+                result = self.measure((u/a)**2 + (v/b)**2 <= 1)
+                values = self.values(result)
+                section = np.asarray(result['midbody_section'])
+                self.assertAlmostEqual(values['midbody_width'], 2*b, delta=1.1)
+                self.assertAlmostEqual(np.linalg.norm(section[1]-section[0]), values['midbody_width'])
+                np.testing.assert_allclose(section.mean(axis=0), [150, 150], atol=1)
                 self.assertAlmostEqual(values['length']/(2*a), 1, delta=.01)
                 # The thinnest horizontal raster loses 3% of the continuous area.
                 self.assertAlmostEqual(values['width']/(np.pi*b/2), 1, delta=.04)
                 self.assertAlmostEqual(values['volume']/(4*np.pi*a*b*b/3), 1, delta=.07)
+
+    def test_midbody_section_uses_arc_length_with_nonuniform_and_reversed_samples(self):
+        from skeleton_geometry import silhouette_dimensions
+        mask = np.zeros((50, 150), bool)
+        mask[20:30, 10:131] = True
+        mask[15:36, 62:79] = True
+        x = [10, 12, 18, 24, 30, 40, 55, 76, 130]
+        line = np.column_stack((x, np.full(len(x), 25.)))
+        for points in (line, line[::-1]):
+            dims = silhouette_dimensions(mask, points, (10, 15, 121, 21))
+            np.testing.assert_allclose(dims.midbody_section[:, 0], [70., 70.])
+            np.testing.assert_allclose(sorted(dims.midbody_section[:, 1]), [14.5, 35.5])
+            self.assertEqual(dims.midbody_width, 21.)
 
     def test_fragmented_and_closed_loop_frames_keep_area_but_do_not_invent_length(self):
         fragmented = self.mask.copy(); fragmented[10:15, 10:15] = 255
@@ -79,6 +97,8 @@ class AnnotationMetricTests(unittest.TestCase):
             values = self.values(result)
             self.assertIsNone(values['length'])
             self.assertIsNone(values['volume'])
+            self.assertIsNone(values['midbody_width'])
+            self.assertIsNone(result['midbody_section'])
             self.assertGreater(values['area'], 0)
             self.assertTrue(result['note'])
 
@@ -104,6 +124,7 @@ class AnnotationMetricTests(unittest.TestCase):
         expected = self.measure(scale=2)
         self.assertEqual(self.values(result)['area'], self.values(expected)['area'])
         np.testing.assert_allclose(result['body_center'], expected['body_center'], atol=1)
+        np.testing.assert_allclose(result['midbody_section'], expected['midbody_section'], atol=1)
         for invalid in [self.body(frame=8), self.body(confirmed=False), self.body(scale_um_per_px=0),
                         self.body(roi=[120, 20, 350, 170]), self.body(worm_id=True), self.body(mask='bad')]:
             with self.assertRaises(ValueError):

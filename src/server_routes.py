@@ -594,7 +594,7 @@ def create_server(annotation=None, progress=None, *, root=PROJECT_ROOT, annotati
             # Keep the existing Event: collect_annotation is waiting on it.
             for key in ('image','frame','frame_seconds','identity','crop'):
                 setattr(annotation,key,getattr(candidate,key))
-            self.respond(200,dict(ok=True));return
+            self.respond(200,dict(ok=True,token=annotation.token));return
 
         def post_evaluation(self):
             from evaluation_http import save
