@@ -16,6 +16,7 @@ from centerline_methods import display_method, analysis_method, CURRENT_METHOD, 
 from compute_device import release_device_cache
 from image_io import png
 from input_validation import annotation_mask, valid_sample_name
+from measurement_units import OBJECTIVE_LABEL, OBJECTIVE_PROFILE, OBJECTIVE_PX_PER_M, objective_scale
 from platforms.system import is_darwin
 from resource_paths import PROJECT_ROOT
 from sam2_models import input_contrast, input_model, model_spec, single_worm_default
@@ -216,6 +217,8 @@ class Annotation:
             sam2_input_contrast=self.settings.get('sam2_input_contrast','none'),
             head_detection=self.settings.get('head_detection','twardis'),
             centerline_method=self.settings.get('centerline_method',CURRENT_METHOD),previous=None)
+        result['objective_profile'] = dict(id=OBJECTIVE_PROFILE, label=OBJECTIVE_LABEL,
+            scales={key: objective_scale(key) for key in OBJECTIVE_PX_PER_M})
         if hasattr(self, 'correction_previous'):
             # Editing a historical run must keep its geometry pipeline compatible.
             result['analysis_method']=self.settings['centerline_method']
@@ -277,7 +280,20 @@ class Annotation:
         scale = unit_config['scale_um_per_px']
         calibration = body.get('calibration')
         if unit_config['measurement_mode'] == 'pixels': calibration = None
-        if calibration:
+        scale_source = unit_config.get('scale_source', 'User-entered scale')
+        if calibration is not None and not isinstance(calibration, dict):
+            raise ValueError('标定记录格式无效')
+        if calibration and calibration.get('method') == 'objective':
+            magnification = calibration.get('magnification')
+            if (calibration.get('profile') != OBJECTIVE_PROFILE or not isinstance(magnification, str)
+                    or magnification not in OBJECTIVE_PX_PER_M):
+                raise ValueError('请选择有效的显微镜倍率')
+            scale = objective_scale(magnification)
+            calibration = dict(method='objective', profile=OBJECTIVE_PROFILE, magnification=magnification,
+                               pixels_per_metre=OBJECTIVE_PX_PER_M[magnification])
+            scale_source = f'{OBJECTIVE_LABEL} · {magnification}×'
+        elif calibration:
+            scale_source = 'Click-detected scale bar' if calibration.get('method') == 'auto' else 'User-selected two-point scale bar'
             points = np.asarray(calibration['points'], float)
             length = float(calibration['length_um'])
             if points.shape != (2, 2) or not np.isfinite(points).all() or not math.isfinite(length) or length <= 0:
@@ -360,12 +376,13 @@ class Annotation:
             worms.append(dict(id=worm, mask_path=str(path.resolve())))
         config = dict(sample=self.settings['sample'], video=self.video, crop_xyxy=absolute,
                       measurement_mode=unit_config['measurement_mode'],
-                      scale_um_per_px=scale, scale_source='User-entered scale' if not calibration else (
-                          'Click-detected scale bar' if calibration.get('method') == 'auto' else 'User-selected two-point scale bar'),
+                      scale_um_per_px=scale, scale_source=scale_source,
                       groups=[dict(name='manual', crop_xyxy=absolute, anchor_frame=self.frame, worms=worms)],
                       review_intervals=self.settings.get('review_intervals', []),
                       centerline_method=method,sam2_model=self.model_size,
                       head_annotations=heads,head_detection=head_mode)
+        if calibration and calibration.get('method') == 'objective':
+            config['objective_calibration'] = calibration
         if contrast != 'none':
             config['sam2_input_contrast'] = contrast
         if "chamber_id" in self.settings:

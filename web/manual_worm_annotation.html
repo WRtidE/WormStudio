@@ -25,8 +25,14 @@
 <div class="segmented region-mode" role="group" aria-label="分析区域"><button data-mode="roi" aria-pressed="false">框选区域</button><button id="reset-roi" class="selected" aria-pressed="true">完整画面</button></div>
 <div id="roi-info" class="detail-line" hidden></div>
 <div class="divider"></div><div class="section-title"><h2>尺寸标定</h2><span class="tag required-tag">单位模式</span></div>
-<div class="segmented measurement-mode" role="radiogroup" aria-label="测量单位"><label><input id="pixel-mode" type="radio" name="measurement-mode" value="pixels"><span>像素单位</span></label><label><input id="physical-mode" type="radio" name="measurement-mode" value="physical" checked><span>标尺标定</span></label></div>
+<div class="segmented measurement-mode" role="radiogroup" aria-label="测量单位"><label><input id="pixel-mode" type="radio" name="measurement-mode" value="pixels"><span>像素单位</span></label><label><input id="objective-mode" type="radio" name="measurement-mode" value="objective"><span>显微镜倍率</span></label><label><input id="physical-mode" type="radio" name="measurement-mode" value="physical" checked><span>标尺标定</span></label></div>
 <p class="calibration-guide pixel-guide">输出 px、px²、px/s；体积为 px³ 几何估算。角度和频率仍使用 °、次/min。</p>
+<div id="objective-calibration" class="calibration" hidden>
+<label class="field-label" for="objective-select" id="objective-label">显微镜倍率</label>
+<select id="objective-select" aria-describedby="objective-help"><option value="">请选择拍摄倍率</option></select>
+<p id="objective-ratio" class="calibration-guide" role="status"></p>
+<p id="objective-help" class="calibration-guide">适用于相同相机、光路和采集像素设置的原始视频。若导出时缩放过画面，请用视频标尺标定。</p>
+</div>
 <div class="physical-calibration"><div id="calibration-options" class="calibration"><label class="field-label" for="scale-length">标尺的实际长度</label><div class="input-unit"><input id="scale-length" type="number" min="0" step="any" placeholder="填写标尺上的数值"><span>μm</span></div><div class="segmented scale-tools" role="group" aria-label="选择标尺端点"><button data-mode="scale_auto" aria-pressed="false">单击识别</button><button data-mode="scale" aria-pressed="false">手动选两端</button></div><p id="calibration-info" class="calibration-guide" role="status">点击画面中的标尺线。</p></div>
 <details id="known-scale" class="calibration"><summary>已有像素比例</summary><label class="field-label" for="scale">填写真实比例</label><div class="input-unit"><input id="scale" type="number" min="0" step="any" placeholder="填写这段视频的真实比例" aria-describedby="scale-help"><span>μm / px</span></div><p id="scale-help" class="calibration-guide">使用本次拍摄的显微镜标定记录或采集软件中的 μm/px；放大倍数本身不是像素比例。</p></details>
 <p class="calibration-guide">没有可靠标尺或比例时，可选择像素单位。</p>

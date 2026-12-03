@@ -2,6 +2,22 @@
 import math
 
 
+# ImageView .magn resolution is stored as pixels per metre.
+OBJECTIVE_PROFILE = 'imageview-5f-v1'
+OBJECTIVE_LABEL = '五楼显微镜 · ImageView'
+OBJECTIVE_PX_PER_M = {
+    '2': 450720.7117495266,
+    '4': 903003.1893631383,
+    '10': 2444283.469447098,
+    '20': 4426957.89960758,
+    '40': 9045995.57815501,
+}
+
+
+def objective_scale(magnification):
+    return 1_000_000 / OBJECTIVE_PX_PER_M[magnification]
+
+
 def pixel_mode(record):
     return record.get('measurement_mode') == 'pixels'
 

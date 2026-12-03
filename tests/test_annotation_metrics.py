@@ -73,7 +73,7 @@ class AnnotationMetricTests(unittest.TestCase):
                 self.assertAlmostEqual(values['length']/(2*a), 1, delta=.01)
                 # The thinnest horizontal raster loses 3% of the continuous area.
                 self.assertAlmostEqual(values['width']/(np.pi*b/2), 1, delta=.04)
-                self.assertAlmostEqual(values['volume']/(4*np.pi*a*b*b/3), 1, delta=.07)
+                self.assertAlmostEqual(values['volume'], np.pi * values['area']**2 / (4 * values['length']))
 
     def test_midbody_section_uses_arc_length_with_nonuniform_and_reversed_samples(self):
         from skeleton_geometry import silhouette_dimensions

@@ -6,7 +6,7 @@ import cv2
 import numpy as np
 from scipy import ndimage
 
-VERSION = 'annotation-frame-metrics-v3'
+VERSION = 'annotation-frame-metrics-v4'
 
 
 def measure_mask(mask, *, frame, worm_id, measurement_mode, scale_um_per_px=None, origin=(0, 0)):
@@ -14,7 +14,7 @@ def measure_mask(mask, *, frame, worm_id, measurement_mode, scale_um_per_px=None
     from framewise_pose import observed_pose, arc_midpoint
     from centerline_topology import geometry_quality
     from skeleton_geometry import silhouette_dimensions
-    from phenotype_statistics import measure_posture
+    from phenotype_statistics import estimated_volume, measure_posture
 
     units = dict(measurement_mode=measurement_mode, scale_um_per_px=scale_um_per_px)
     validate_scale(units)
@@ -64,7 +64,7 @@ def measure_mask(mask, *, frame, worm_id, measurement_mode, scale_um_per_px=None
         values.update(length=length, midbody_width=dimensions.midbody_width * scale,
                       width=width, extension=row['body_extension'],
                       ratio=length / width if width > 0 else None,
-                      volume=dimensions.volume * scale ** 3)
+                      volume=estimated_volume(values['area'], length) if math.isfinite(width) else None)
     specs = [('length', '当前帧体长', unit), ('midbody_width', '当前帧中部体宽', unit),
              ('width', '当前帧平均体宽', unit),
              ('area', '当前帧面积', unit+'²'), ('extension', '当前帧身体伸展度', ''),
@@ -74,7 +74,7 @@ def measure_mask(mask, *, frame, worm_id, measurement_mode, scale_um_per_px=None
                 pose_available=line is not None, note=reason, ignored_component_pixels=ignored,
                 metrics=[dict(key=key, label=label, value=float(values[key]) if values[key] is not None and math.isfinite(values[key]) else None,
                               unit=suffix, note=(reason if values[key] is None else
-                                                '按圆形截面估算，非三维实测。' if key == 'volume' else
+                                                '按 V = πA²/(4L) 估算，A 为投影面积，L 为同帧中心线体长。' if key == 'volume' else
                                                 '轮廓触及边界，仅为可见部分面积。' if key == 'area' and reason.startswith('虫体触及') else ''))
                          for key, label, suffix in specs],
                 centerline=(line + origin).tolist() if line is not None else [],

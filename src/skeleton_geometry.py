@@ -1,4 +1,4 @@
-"""Shared skeleton extraction, arc sampling, and volume geometry."""
+"""Shared skeleton extraction, arc sampling, and transverse widths."""
 import math
 from typing import NamedTuple
 
@@ -88,14 +88,8 @@ def centerline(mask, *, measure_radius=True):
                             centerline_inside_fraction=float(inside.mean()))
 
 
-def frustum_volume(points,radius):
-    ds=np.linalg.norm(np.diff(points,axis=0),axis=1)
-    return float(np.sum(np.pi*ds*(radius[:-1]**2+radius[:-1]*radius[1:]+radius[1:]**2)/3))
-
-
 class SilhouetteDimensions(NamedTuple):
     mean_width: float = np.nan
-    volume: float = np.nan
     midbody_width: float = np.nan
     midbody_section: np.ndarray | None = None
 
@@ -116,7 +110,7 @@ def silhouette_dimensions(mask, points, bounds):
     stations = np.vstack((stations, mid - [x-1, y-1]))
     tangent = np.vstack((tangent, after_mid - before_mid))
     norms = np.linalg.norm(tangent, axis=1)
-    # The last station is the extra midbody section, separate from the volume profile.
+    # The last station is the extra midbody section, separate from the mean-width profile.
     if np.any(norms[:-1] == 0):
         return SilhouetteDimensions()
     normals = np.column_stack((-tangent[:, 1], tangent[:, 0])) / np.where(norms > 0, norms, 1)[:, None]
@@ -147,11 +141,10 @@ def silhouette_dimensions(mask, points, bounds):
     positive, negative = distances.reshape(2, -1)
     width = positive[:-1] + negative[:-1]
     average = np.dot(steps, (width[1:] + width[:-1]) / 2) / steps.sum()
-    volume = frustum_volume(points, width / 2)
     if center[-1] < .5:
-        return SilhouetteDimensions(float(average), volume)
+        return SilhouetteDimensions(float(average))
     section = np.stack((mid + positive[-1] * normals[-1], mid - negative[-1] * normals[-1]))
-    return SilhouetteDimensions(float(average), volume, float(positive[-1] + negative[-1]), section)
+    return SilhouetteDimensions(float(average), float(positive[-1] + negative[-1]), section)
 
 
 def sampled(points):

@@ -18,7 +18,7 @@ function resolveBlocker(blocker){
  if(step===3&&blocker.step!==3)repairReturnStep=3;
  if(blocker.key==='masks'){const pending=[...objects].find(([,o])=>!o.confirmed||o.area<20);if(pending)selectObject(pending[0])}
  showStep(blocker.step);
- const target=blocker.key==='scale'?$('#scale-length'):blocker.step===2?$('#worm-list'):$('#analysis-status');
+ const target=blocker.key==='scale'?($('#objective-mode').checked?$('#objective-select'):$('#scale-length')):blocker.step===2?$('#worm-list'):$('#analysis-status');
  target.scrollIntoView({block:'center'});target.focus({preventScroll:true});
  say(blocker.detail||blocker.title);
 }
@@ -421,7 +421,7 @@ function showStep(value){
  $('#next').hidden=step===3;
  $('#save').hidden=step!==3;
  $('#next').innerHTML=(step===1?'下一步：点选线虫':'下一步：确认并开始')+' <span>→</span>';
- setMode(step===2?(state.chamber_mode&&!roi?'roi':'sam_positive'):step===1&&!$('#pixel-mode').checked?'scale_auto':'view');
+ setMode(step===2?(state.chamber_mode&&!roi?'roi':'sam_positive'):step===1&&$('#physical-mode').checked?'scale_auto':'view');
  ($('.sidebar>.floating-content')||$('.sidebar')).scrollTop=0;
  refresh();draw();
  if(step===3&&state.chamber_mode)void calculateFrameMetrics({missingOnly:true});
@@ -432,7 +432,11 @@ function showStep(value){
 }
 function refresh(){
  document.body.classList.toggle('pixel-units',$('#pixel-mode').checked);
- $('#physical-mode').checked=!$('#pixel-mode').checked;
+ const objective=$('#objective-mode').checked;
+ document.body.classList.toggle('objective-units',objective);
+ $('#objective-calibration').hidden=!objective;
+ $('#objective-ratio').textContent=objective&&calibration?.method==='objective'
+  ? Number(Number($('#scale').value).toPrecision(7))+' μm/px' : '';
  if(!state)return;
  $('#tracking-contrast').disabled=busy||saved||!!state.mask_correction;
  if(!busy&&!saved)draftSaver?.mark();
@@ -478,7 +482,7 @@ function refresh(){
  $('#worm-count').textContent=objects.size;$('#view-title').textContent=step===2?`${state.mask_correction?'修正源帧 '+state.frame:'正在标注'} · 线虫 ${String(selected).padStart(2,'0')}`:`标注帧 ${state.frame}`;
  if(state.sequence_total)$('#view-title').textContent=`标定 ${state.sequence_index}/${state.sequence_total} · ${state.video_name}`;
  const r=roi||[0,0,W,H];refreshRegionChoice();
- $('#review-worms').textContent=`${confirmed} / ${objects.size} 条已确认`;$('#review-roi').textContent=`${r[2]-r[0]} × ${r[3]-r[1]} px`;$('#review-scale').textContent=$('#pixel-mode').checked?'仅像素单位（未标定）':+$('#scale').value>0?`${Number((+$('#scale').value).toPrecision(6))} μm/px`:'尚未标定';
+ $('#review-worms').textContent=`${confirmed} / ${objects.size} 条已确认`;$('#review-roi').textContent=`${r[2]-r[0]} × ${r[3]-r[1]} px`;$('#review-scale').textContent=$('#pixel-mode').checked?'仅像素单位（未标定）':+$('#scale').value>0?`${calibration?.method==='objective'?calibration.magnification+'× · ':''}${Number((+$('#scale').value).toPrecision(6))} μm/px`:'尚未标定';
  const check=readiness(),{algorithmIssue,ready}=check;
  $('#analysis-status').textContent=check.methodReady?`${state.sam2_model_label} 已就绪，保存后自动处理。`:algorithmIssue;
  $('#retry-analysis').hidden=analysisMethod()!=='body_sequence'||!!state.algorithm?.checking||state.algorithm?.available===true;
@@ -517,7 +521,7 @@ function refresh(){
  }
  $('#next').disabled=busy||saved||(step===1&&!check.scaleReady)||(step===2&&!check.masksReady);
  if(state.mask_correction){
-  $$('[data-step="1"],#add,.remove-worm,#load-anchor,#anchor-frame,#reset-roi,[data-mode="roi"],#pixel-mode,#physical-mode,#scale,#scale-length,.scale-tools button').forEach(el=>el.disabled=true);
+  $$('[data-step="1"],#add,.remove-worm,#load-anchor,#anchor-frame,#reset-roi,[data-mode="roi"],#pixel-mode,#physical-mode,#objective-mode,#objective-select,#scale,#scale-length,.scale-tools button').forEach(el=>el.disabled=true);
  }
  refreshGuidance(check);
  refreshFrameMetrics();
@@ -680,19 +684,25 @@ async function saveAnnotation(){if(busy||saved)return;const check=readiness();if
 $('#close-success').onclick=()=>$('#success').hidden=true;
 document.addEventListener('keydown',e=>{if($('#head-sampler').open||e.target.matches('input,select,textarea')||busy||saved)return;if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='z'){e.preventDefault();void undo()}else if(step===2&&['1','2','3'].includes(e.key)){e.preventDefault();setMode({'1':'sam_positive','2':'sam_negative','3':'erase'}[e.key])}else if(e.key==='Escape'){poly=[];setMode('view');draftSaver?.mark()}});
 new ResizeObserver(fit).observe(viewport);
-async function init(){try{const response=await fetch('/state');if(!response.ok)throw Error('无法读取标注会话');state=await response.json();W=state.width;H=state.height;canvas.width=scratch.width=W;canvas.height=scratch.height=H;$('#video-name').textContent=state.sequence_total ? `标定 ${state.sequence_index}/${state.sequence_total} · ${state.video_name}` : state.video_name;$('#frame-label').textContent=`第 ${state.frame} 帧 / 共 ${state.frame_count} 帧`;$('#dimensions').textContent=`${W} × ${H}`;$('#model-label').textContent='智能分割';$('#scale').value=state.scale_um_per_px||'';$('#pixel-mode').checked=state.measurement_mode==='pixels';$('#anchor-slider').max=$('#anchor-frame').max=state.frame_count-1;resetFramePicker();await loadImage(base,'/image.png');
+async function init(){try{const response=await fetch('/state');if(!response.ok)throw Error('无法读取标注会话');state=await response.json();W=state.width;H=state.height;canvas.width=scratch.width=W;canvas.height=scratch.height=H;$('#video-name').textContent=state.sequence_total ? `标定 ${state.sequence_index}/${state.sequence_total} · ${state.video_name}` : state.video_name;$('#frame-label').textContent=`第 ${state.frame} 帧 / 共 ${state.frame_count} 帧`;$('#dimensions').textContent=`${W} × ${H}`;$('#model-label').textContent='智能分割';$('#scale').value=state.scale_um_per_px||'';$('#pixel-mode').checked=state.measurement_mode==='pixels';$('#physical-mode').checked=!$('#pixel-mode').checked;$('#anchor-slider').max=$('#anchor-frame').max=state.frame_count-1;resetFramePicker();await loadImage(base,'/image.png');
  if(state.chamber_mode){
   document.body.classList.add('chamber-annotation');
-  $('[data-panel="1"] .intro').textContent='先选择测量单位或完成标尺标定。所有培养槽共用这次标定。';
+  $('[data-panel="1"] .intro').textContent='选择本视频的测量单位和定标方式。所有培养槽共用这次标定。';
   $('[data-panel="1"] .section-title .tag').textContent='可在下一步框选';
   $('#slot-heading').textContent='按培养槽标注';
   $('#slot-intro').textContent='按槽号顺序框选每个培养槽，点选槽内的一只虫并确认。';
   $('#reset-roi').hidden=true;
   $('#worm-list').setAttribute('aria-label','培养槽列表');
  }
+ const profile=state.objective_profile;
+ $('#objective-label').textContent=profile.label+' · 拍摄倍率';
+ for(const key of Object.keys(profile.scales))$('#objective-select').add(new Option(key+'×',key));
  const previous=state.previous;
  $('#tracking-contrast').value=previous?.sam2_input_contrast||state.sam2_input_contrast||'none';
- if(previous){$('#pixel-mode').checked=previous.measurement_mode==='pixels';roi=previous.roi;$('#scale').value=previous.scale_um_per_px;calibration=previous.calibration||null;if(calibration){scalePoints=structuredClone(calibration.points);scalePointMethod=calibration.method||'manual';$('#scale-length').value=calibration.length_um;$('#calibration-info').textContent=calibrationText(measureCalibration(scalePoints,calibration.length_um))}for(const w of previous.worms)objects.set(w.id,{mask:await decode(w.mask),points:[],box:null,token:null,candidate:0,candidates:[],confirmed:w.confirmed!==false,area:w.area_px,headPoint:w.head_point||null,headPoints:w.head_points||[]});selected=objects.keys().next().value;state.centerline_method=previous.centerline_method;state.head_detection=previous.head_detection}else add(false);
+ if(previous){roi=previous.roi;
+  restoreUnits({pixelMode:previous.measurement_mode==='pixels', scale:previous.scale_um_per_px,
+                calibration:previous.calibration, scalePoints:previous.calibration?.points});
+  for(const w of previous.worms)objects.set(w.id,{mask:await decode(w.mask),points:[],box:null,token:null,candidate:0,candidates:[],confirmed:w.confirmed!==false,area:w.area_px,headPoint:w.head_point||null,headPoints:w.head_points||[]});selected=objects.keys().next().value;state.centerline_method=previous.centerline_method;state.head_detection=previous.head_detection}else add(false);
  $('#loading').hidden=true;showStep(state.mask_correction?2:1);fit();say(state.mask_correction?`已载入源帧 ${state.frame} 的最新已保存掩膜。修正并确认后重新处理，原结果保留。`:previous?'已载入上次保存的掩膜与方法，可以继续检查或修改。':'设置分析区域与尺寸，随后点选每条线虫。');
  if(state.mask_correction){document.body.classList.add("mask-correction");$(".manual-tools").open=true;setMode("paint");$("#save").innerHTML="保存修正并重新处理 <span>→</span>";}
  const switched=window.history.state?.annotationSwitch;
@@ -712,11 +722,25 @@ async function checkOptionalMethods(retry=false){
 }
 init().then(()=>{if(state && analysisMethod()==='body_sequence')void checkOptionalMethods()});
 
+function selectObjective(){
+ const magnification=$('#objective-select').value;
+ const profile=state.objective_profile;
+ calibration=magnification?{method:'objective',profile:profile.id,magnification}:null;
+ $('#scale').value=magnification?profile.scales[magnification]:'';
+ scalePoints=[];calibrationPending=false;
+}
 function changeMeasurementMode(){
- if($('#pixel-mode').checked){if(isScaleTool(mode))setMode('view');}
- else if(step===1)setMode('scale_auto');
+ if($('#objective-mode').checked){
+  selectObjective();
+ }else if(calibration?.method==='objective'){
+  calibration=null;$('#objective-select').value='';$('#scale').value='';
+  $('#calibration-info').textContent='点击画面中的标尺线。';
+ }
+ if(step===1)setMode($('#physical-mode').checked?'scale_auto':'view');
  refresh();draw();
 }
+$('#objective-select').onchange=()=>{selectObjective();refresh();draw()};
+$('#objective-mode').onchange=changeMeasurementMode;
 $('#pixel-mode').onchange=changeMeasurementMode;
 $('#physical-mode').onchange=changeMeasurementMode;
 
@@ -727,14 +751,20 @@ async function annotationPost(path, body) {
 }
 function draftBody() {
  return {roi,selected,step,mode,poly,trackingContrast:$('#tracking-contrast').value,pixelMode:$('#pixel-mode').checked,scale:$('#scale').value,
-  calibration,calibrationPending,scalePoints,scalePointMethod,scaleLength:$('#scale-length').value,
+  objectiveMode:$('#objective-mode').checked,calibration,calibrationPending,scalePoints,scalePointMethod,scaleLength:$('#scale-length').value,
   method:analysisMethod(),autoHead:true,headInitMethod:CURRENT_HEAD_DETECTION,
   objects:[...objects].map(([id,o])=>[id,{roi:o.roi,mask:encodedMask(o.mask),points:o.points,box:o.box,confirmed:o.confirmed,area:o.area,headPoint:o.headPoint,headPoints:o.headPoints||[]}])};
 }
 function restoreUnits(d){
  calibration=d.calibration;scalePointMethod=d.scalePointMethod||calibration?.method||'manual';
  scalePoints=d.scalePoints||[];calibrationPending=!!d.calibrationPending;
- $('#pixel-mode').checked=d.pixelMode;$('#scale').value=d.scale;$('#scale-length').value=d.scaleLength||calibration?.length_um||'';
+ const objective=!d.pixelMode&&(d.objectiveMode||calibration?.method==='objective');
+ $('#pixel-mode').checked=!!d.pixelMode;
+ $('#physical-mode').checked=!d.pixelMode&&!objective;
+ $('#objective-mode').checked=!!objective;
+ $('#objective-select').value=calibration?.method==='objective'?calibration.magnification:'';
+ $('#scale').value=d.scale??'';$('#scale-length').value=d.scaleLength||calibration?.length_um||'';
+ if(objective)selectObjective();
  $('#calibration-info').textContent=scalePoints.length||calibrationPending?calibrationText(measureCalibration(scalePoints,$('#scale-length').value)):'点击画面中的标尺线。';
 }
 async function restoreDraft(d,requestedStep) {

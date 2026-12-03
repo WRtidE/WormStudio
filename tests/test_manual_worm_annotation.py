@@ -121,6 +121,21 @@ class ManualAnnotationTests(unittest.TestCase):
         area = next(m for m in measured['worms'][0]['metrics'] if m['key'] == 'area')
         self.assertEqual(area['value'], np.count_nonzero(self.mask)*4)
 
+    def test_objective_scale_uses_saved_resolution_and_restores_provenance(self):
+        annotation = manual.Annotation(self.settings)
+        profile = annotation.initial_state()['objective_profile']
+        self.assertEqual(list(profile['scales']), ['2', '4', '10', '20', '40'])
+        preset = dict(method='objective', profile=profile['id'], magnification='4')
+        with self.assertRaises(ValueError):
+            annotation.save(dict(self.body, calibration=dict(preset, magnification='60')))
+        annotation.save(dict(self.body, calibration=preset))
+        scale = 1_000_000 / 903003.1893631383
+        self.assertEqual(annotation.result['scale_um_per_px'], scale)
+        self.assertIn('4×', annotation.result['scale_source'])
+        previous = manual.Annotation(self.settings).initial_state()['previous']
+        self.assertEqual(previous['calibration']['pixels_per_metre'], 903003.1893631383)
+        self.assertEqual(previous['scale_um_per_px'], scale)
+
     def test_frame_metrics_endpoint_is_read_only_and_session_scoped(self):
         annotation = manual.Annotation(self.settings)
         server = manual.create_server(annotation)

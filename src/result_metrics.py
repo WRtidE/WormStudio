@@ -20,6 +20,10 @@ def present_report(report, rows):
     from measurement_units import metric_key, pixel_mode
     if rows and 'measurement_mode' not in report and rows[0].get('measurement_mode') == 'pixels':
         report = dict(report, measurement_mode='pixels')
+    from phenotype_statistics import VOLUME_FORMULA
+    formula = report.get('volume_formula') or (rows[0].get('volume_formula') if rows else None)
+    volume_note = ('按 V = πA²/(4L) 估算，A 为投影面积，L 为同帧中心线体长。'
+                   if formula == VOLUME_FORMULA else '历史算法按中轴分段圆台估算，假设圆形截面。')
     fps = number(report.get('fps'))
     config = report.get('config', {})
     window = number(config.get('circling_window_s'))
@@ -87,7 +91,7 @@ def present_report(report, rows):
         specs = [
             ('median_length_um','体长','μm','growth','有效中轴线长度的中位数。','没有通过质量筛选的中心线帧。'),
             ('median_area_um2','面积','μm²','growth','有效身体掩膜面积的中位数。','没有通过质量筛选的掩膜帧。'),
-            ('median_volume_estimate_um3','体积（估算）','μm³','growth','按中轴分段圆台估算，假设圆形截面；不是三维实测体积。','没有可用的体积估算帧；自接触等异常姿态已排除。'),
+            ('median_volume_estimate_um3','体积（估算）','μm³','growth',volume_note,'没有可用的体积估算帧；自接触等异常姿态已排除。'),
             ('head_candidate_amplitude_deg','头颈弯曲角绝对值 P95','°','motion','平滑头颈夹角绝对值的第 95 百分位数，持续偏头也会产生较大值。','头尾未确认。' if not (confirmed or candidate) else '没有可用的头部角度。'),
             ('directional_bends_per_min','头摆频率','次/min','motion','向一个方向弯曲记一次；单向弯曲次数 / 有效观察秒数 × 60。','头尾未确认。' if not (confirmed or candidate) else '没有足够的有效头摆观察时间。'),
             ('mean_speed_um_s','运动速度','μm/s','motion','有效连续质心轨迹的平均速度；未校正载物台漂移。','缺少连续的有效质心轨迹。'),

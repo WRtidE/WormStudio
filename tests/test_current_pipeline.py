@@ -168,7 +168,10 @@ class CurrentPipelineTests(unittest.TestCase):
         self.assertEqual(row['midbody_width_valid_frames'], self.source['frames'])
         self.assertAlmostEqual(row['median_midbody_width_um'], 2*b*scale, delta=1.1*scale)
         self.assertAlmostEqual(row['median_width_um']/(np.pi*b/2*scale), 1, delta=.035)
-        self.assertAlmostEqual(row['median_volume_estimate_um3']/(4*np.pi*a*b*b/3*scale**3), 1, delta=.045)
+        frames = json.loads((base / f'phenotypes-{SOURCE}' / 'per_frame_metrics.json').read_text())
+        expected_volumes = [np.pi * frame['area_um2']**2 / (4 * frame['length_um']) for frame in frames]
+        np.testing.assert_allclose([frame['volume_estimate_um3'] for frame in frames], expected_volumes)
+        self.assertAlmostEqual(row['median_volume_estimate_um3'], np.median(expected_volumes))
         self.assertAlmostEqual(row['mean_speed_um_s'], shift*scale*self.source['fps'], places=5)
         self.assertEqual(row['movement_state_counts'], {'forward': self.source['frames']})
         self.assertEqual(row['directional_bend_count'], 0)

@@ -263,7 +263,9 @@
  .studio-page .result-screen { min-height:320px; }
  .studio-page .result-inspector { right:18px; width:245px; }
 }
-.annotation-page.pixel-units .physical-calibration { display:none; }
+.annotation-page.pixel-units .physical-calibration, .annotation-page.objective-units .physical-calibration { display:none; }
+#objective-calibration[hidden] { display:none; }
+#objective-select { width:100%; }
 .annotation-page .sidebar .intro { display:none; }
 .annotation-page .sidebar h1 { margin-bottom:14px; }
 .studio-page .result-screen { max-height:none; }

@@ -7,7 +7,15 @@ import numpy as np
 from quality_schema import flag, permissions
 
 
-VERSION = 'wormstudio-phenotypes-v8'
+VERSION = 'wormstudio-phenotypes-v9'
+VOLUME_FORMULA = 'pi*A^2/(4*L)'
+
+
+def estimated_volume(area, length):
+    """A is the segmented projection area and L the same frame's centerline length."""
+    if not (np.isfinite(area) and np.isfinite(length) and area > 0 and length > 0):
+        return np.nan
+    return np.pi * area ** 2 / (4 * length)
 
 
 def angular_half_span(angles):

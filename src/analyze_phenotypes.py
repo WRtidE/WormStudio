@@ -31,7 +31,7 @@ from serialization import json_safe, write_json_records
 from skeleton_geometry import centerline, silhouette_dimensions, SilhouetteDimensions
 from tracking_data import load_sample
 from display_centerlines import build_display, track_visible_tips, VERSION as DISPLAY_VERSION
-from phenotype_statistics import VERSION as METRIC_VERSION, angular_half_span, measure_posture, trajectory_statistics, behavior_statistics
+from phenotype_statistics import VERSION as METRIC_VERSION, VOLUME_FORMULA, estimated_volume, angular_half_span, measure_posture, trajectory_statistics, behavior_statistics
 from quality_schema import VERSION as QUALITY_VERSION, tracking_dimensions, finish_dimensions, permissions, exclude_unusable, describe
 
 from resource_paths import PROJECT_ROOT as ROOT
@@ -318,7 +318,7 @@ def analyze(sample,config,method='skeleton',wormtracer_source='wormtracer',*,def
                  'head_status':head_status,'head_identity_confirmed':False,
                  'mask_valid':not bad.get((frame,worm),False),'centerline_valid':False,
                  'valid_for_summary':False,'quality_reason':'',
-                 'length_um':np.nan,'volume_estimate_um3':np.nan,'mean_width_um':np.nan,'midbody_width_um':np.nan,
+                 'length_um':np.nan,'volume_formula':VOLUME_FORMULA,'volume_estimate_um3':np.nan,'mean_width_um':np.nan,'midbody_width_um':np.nan,
                  'head_candidate_angle_deg':np.nan,'opposite_end_angle_deg':np.nan}
             guard=guards[worm][frame] if guards is not None else dict(frame=frame,worm_id=worm,
                 mask_valid=not bad.get((frame,worm),False),reasons=['sam2_tracking_quality'] if bad.get((frame,worm),False) else [],
@@ -388,8 +388,8 @@ def analyze(sample,config,method='skeleton',wormtracer_source='wormtracer',*,def
                 if (row.get('centerline_topology','simple') == 'simple' and not row.get('contact_bridge')
                         and not row.get('endpoint_a_inferred') and not row.get('endpoint_b_inferred')):
                     dimensions = silhouette_dimensions(mask, p, (x,y,w,h))
-                volume = dimensions.volume
-                row.update(length_um=length,volume_estimate_um3=volume*scale**3,
+                volume = estimated_volume(row['area_um2'], length) if np.isfinite(dimensions.mean_width) else np.nan
+                row.update(length_um=length,volume_estimate_um3=volume,
                            mean_width_um=dimensions.mean_width*scale,midbody_width_um=dimensions.midbody_width*scale,
                            head_candidate_angle_deg=signed_angle(p),
                            opposite_end_angle_deg=signed_angle(p[::-1]),**qa)
@@ -620,6 +620,7 @@ def analyze(sample,config,method='skeleton',wormtracer_source='wormtracer',*,def
             head_reason_counts={reason:sum(r['head_reason']==reason for r in rows) for reason in sorted({r['head_reason'] for r in rows})},
             median_length_um=finite_stat(lengths[valid]),
             median_area_um2=finite_stat([rows[i]['area_um2'] for i in np.flatnonzero(mask_valid)]),
+            volume_formula=VOLUME_FORMULA,
             median_volume_estimate_um3=finite_stat([rows[i]['volume_estimate_um3'] for i in np.flatnonzero(valid)]),
             mean_speed_bl_s=mean_speed, **path_stats,
             **behavior_statistics(rows, times, trajectory_runs),
@@ -685,7 +686,7 @@ def analyze(sample,config,method='skeleton',wormtracer_source='wormtracer',*,def
         fields=['sample','worm_id','head_status','frame','time_s','direction','angle_deg','excursion_deg','cycle_amplitude_deg','cycle_period_s']
         w=csv.DictWriter(f,fieldnames=fields);w.writeheader();w.writerows(all_events)
     report=dict(sample=sample,crop_xyxy=source['crop_xyxy'],mask_source=str(data),centerline_method=method,centerline_source=wormtracer_source if method!='skeleton' else 'skeleton',fps=fps,scale_um_per_px=None if source.get('measurement_mode')=='pixels' else scale,calibration=scale_info,
-                measurement_mode=source.get('measurement_mode','physical'), metric_definition_version=METRIC_VERSION,
+                measurement_mode=source.get('measurement_mode','physical'), metric_definition_version=METRIC_VERSION, volume_formula=VOLUME_FORMULA,
                 overlay_version=OVERLAY_VERSION,
                 tracklet_version=TRACKLET_VERSION,tracklet_scope=tracklet_report['scope'],
                 identity_reassociation_version=ASSOCIATION_VERSION,identity_reviews=video_config.get('identity_reviews',[]),
@@ -696,7 +697,7 @@ def analyze(sample,config,method='skeleton',wormtracer_source='wormtracer',*,def
                 head_detection_mode=video_config.get('head_detection','twardis'),
                 head_annotations=video_config.get('head_annotations',{}),
                 caveats=['Official head metrics require a manual head point within a reliable continuous segment; automatic candidates are not measurements.',
-                         'Volume assumes circular cross sections and piecewise conical frusta.',
+                         'Volume is estimated as pi*A^2/(4*L) using projected area and centerline length from the same frame.',
                          'Activity/circling thresholds are operational, not validated biological cutoffs.',
                          'Anonymous area needs source/mask/scale. Individual posture and trajectories additionally require identity continuity; summaries exclude unverified identities. Continuity is not biological ground truth.',
                          'body-relative endpoint-bending and image-appearance candidates use reliable continuous segments; ambiguous/contact frames remain A/B. Evidence scores are not probabilities. Volume excludes self-contact frames.',
@@ -799,7 +800,7 @@ def write_report(output,report,rows):
     text += ['', '头摆只统计头端已确认的连续片段。角度相对片段中性位超过阈值计一次，回正后同侧再次摆动可另计。频率分母为可检测的连续观察秒数。',
              '头颈弯曲角采用中线 0–10% 与 10–30% 两段方向的夹角。周期摆幅取连续同侧峰之间两段峰谷半差的平均，再按完整周期取中位数。另报弯曲角绝对值 P95。',
              '单虫身体序列在头颈局部近直且前后帧支持时，采用当帧轮廓截面中点拟合方向。持续的几何冲突进入区间复核，受影响的头角留空。',
-             '中部体宽在中线弧长 50% 处垂直量取两侧轮廓间的距离。平均体宽按全身弧长加权，体积按圆形截面分段圆台估算。细尾若在掩膜外，体长和面积会漏计该部分。',
+             '中部体宽在中线弧长 50% 处垂直量取两侧轮廓间的距离。平均体宽按全身弧长加权，体积按 V = πA²/(4L) 估算，A 为投影面积，L 为同帧中心线体长。细尾若在掩膜外，体长和面积会漏计该部分。',
              '平均运动速度为连续有效片段的平滑质心路程之和除以对应时长。坐标随画面移动，载物台漂移会计入速度。',
              '前后方向使用已确认头端和躯干中段的平移。转圈单独统计，采用基础与双倍时长两个连续轨迹窗口。A/B/C 与转圈为待验证研究规则。',
              '运动与方向时长在各自的连续有效窗口内按相邻帧时间中点分配。停顿次数只计可见起点；事件表中的 left_censored / right_censored 表示该端被窗口截断。倒退事件需同一头尾片段内从前进直接切换为后退。',
