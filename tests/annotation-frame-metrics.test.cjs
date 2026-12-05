@@ -38,7 +38,7 @@ test('scrubbing reads previews only, then saves the old frame before switching o
  let finishDraft,finishPreview,handoff;
  const calls=[];
  const context=vm.createContext({$,state:{token:'old',frame:3,frame_count:12},step:2,
-  busy:false,saved:false,allowLeave:false,W:100,H:50,roi:[0,0,80,50],selected:1,
+  busy:false,saved:false,allowLeave:false,W:100,H:50,zoom:2,panX:18,panY:-3,viewport:{scrollLeft:24,scrollTop:6},roi:[0,0,80,50],selected:1,
   calibration:{frame:3,points:[[0,0],[50,0]],length_um:25},
   frameMetricsScaleReady:()=>true,setBusy:v=>{context.busy=v;},say(){},
   fetch:async url=>{calls.push(url);return {ok:true,blob:()=>new Promise(r=>{finishPreview=r;})};},
@@ -59,6 +59,7 @@ test('scrubbing reads previews only, then saves the old frame before switching o
  assert.notEqual($('#anchor-preview').hidden,false);
  finishDraft();await change;
  assert.deepEqual(calls,['/api/scrub-preview?frame=6',['/api/annotation-frame',9],'reload']);
+ assert.equal(handoff.fromFrame,3);assert.deepEqual({...handoff.view},{zoom:2,fit:false,panX:18,panY:-3,left:24,top:6});
  assert.equal(handoff.token,'new');assert.equal(handoff.step,2);assert.equal(handoff.units.scale,'0.5');
  assert.equal(handoff.units.calibration.frame,3);assert.equal(handoff.objects,undefined);
 });

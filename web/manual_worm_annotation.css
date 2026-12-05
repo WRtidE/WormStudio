@@ -55,4 +55,7 @@ ol.calibration-guide{padding-left:20px}
   display:flex; align-items:center; justify-content:space-between;
   gap:10px; color:var(--ink); font-size:12px;
 }
+.canvas-feedback { position:absolute; top:68px; inset-inline:8px; z-index:6; text-align:center; pointer-events:none; }
+#canvas-hint { display:inline-block; margin-top:8px; padding:5px 12px; border-radius:6px; background:#203a31ed; color:white; font-size:13px; }
+#canvas-hint[hidden] { display:none; }
 #annotation-metrics-chamber { width:min(10em,65%); min-height:32px; }

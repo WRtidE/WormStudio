@@ -9,7 +9,7 @@ let scalePointMethod='manual';
 let calibrationPending=false,repairReturnStep=null,draftSaver=null,allowLeave=false;
 function readiness(){
  const algorithmIssue=analysisMethod()!=='body_sequence'?'':!state.chamber_mode&&objects.size!==1?'当前每次分析一条线虫，请保留需要分析的一条。':state.sam2_model_size!=='large'?'此任务的分析配置需要更新，请从文件列表重新开始标注。':state.algorithm?.checking?'正在检查分析组件，请稍候。':state.algorithm?.available!==true?(state.algorithm?.detail||'分析组件暂不可用，请检查本地安装后重新检查。'):'';
- const check=annotationReadiness({scale:$('#scale').value,pixelMode:$('#pixel-mode').checked,calibrationPending,worms:[...objects.values()],method:analysisMethod(),chamberMode:state.chamber_mode,algorithmIssue});
+ const check=annotationReadiness({scale:$('#scale').value,pixelMode:$('#pixel-mode').checked,objectiveMissing:$('#objective-mode').checked&&!$('#objective-select').value,calibrationPending,worms:[...objects.values()],method:analysisMethod(),chamberMode:state.chamber_mode,algorithmIssue});
  if(!state.chamber_mode&&analysisMethod()==='body_sequence'&&objects.size>1){const blocker=check.blockers.find(b=>b.key==='method');blocker.step=2;blocker.action='返回选择线虫';}
  return {...check,algorithmIssue:check.blockers.find(b=>b.key==='method')?.detail || algorithmIssue};
 }
@@ -63,7 +63,14 @@ function isScaleTool(value){return value==='scale_auto'||value==='scale';}
 function startCalibration(tool){
  setMode(tool);scalePoints=[];updateCalibration();
 }
+let hintTimer;
+function canvasHint(message, temporary=false){
+ clearTimeout(hintTimer);
+ const hint=$('#canvas-hint');hint.textContent=message;hint.hidden=!message;
+ if(temporary)hintTimer=setTimeout(()=>canvasHint(''),4500);
+}
 function pickScale(point){
+ canvasHint('');
  if(mode==='scale_auto'){
   // The displayed frame and the overlay are separate. Read only the source
   // image so a previous endpoint, ROI or worm mask cannot affect detection.
@@ -72,7 +79,8 @@ function pickScale(point){
   scalePoints=detectScaleBar(context.getImageData(0,0,W,H),point)||[];
   if(!scalePoints.length){
    setMode('scale');scalePointMethod='manual';
-   updateCalibration('已切换为手动标定，请先点标尺的一端，再点另一端。');
+   const message='未识别到清晰标尺，已切换为手动标定。请依次点击标尺的两个端点。';
+   updateCalibration(message);canvasHint(message,true);
   }else{scalePointMethod='auto';updateCalibration();}
  }else{
   scalePointMethod='manual';
@@ -88,7 +96,7 @@ function active(){return objects.get(selected)}
 
 const sampler=$('#head-sampler'), sampleCanvas=$('#sample-canvas');
 const sampleView=$('#sample-view');
-let sampleFrames=[], sampleRequest=0, sampleReady=false, sampleBounds;
+let sampleFrames=[], sampleIndex=0, sampleRequest=0, sampleReady=false, sampleBounds, sampleAdvance;
 let sampleTransform=null, sampleGesture=null;
 function fittedSample(){
  return ResultViewport.fit(sampleCanvas.width,sampleCanvas.height,sampleView.clientWidth,sampleView.clientHeight);
@@ -125,17 +133,20 @@ function cancelSampleGesture(){
  sampleGesture=null;
  sampleView.classList.remove('dragging');
 }
+sampler.addEventListener('close',()=>{clearTimeout(sampleAdvance);sampleRequest++;sampleReady=false;});
 function endSampling(){
- sampler.close();
+ clearTimeout(sampleAdvance);sampler.close();
  refresh();
 }
 async function showSample(){
+ clearTimeout(sampleAdvance);
  const request=++sampleRequest;
  sampleReady=false;
+ $('#sample-prev').disabled=sampleIndex===0;
+ $('#sample-redo').disabled=true;
  cancelSampleGesture();
  sampleCanvas.hidden=true;
- if(!sampleFrames.length){endSampling();return}
- const frame=sampleFrames[0];
+ const frame=sampleFrames[sampleIndex];
  $('#sample-title').textContent=`${state.chamber_mode?'槽':'线虫'} ${selected} · F${frame}`;
  $('#sample-status').textContent='正在读取画面…';
  try{
@@ -151,7 +162,10 @@ async function showSample(){
   sampleReady=true;
   positionSample(sampleTransform||fittedSample());
   sampleCanvas.hidden=false;
-  $('#sample-status').textContent=`滚轮缩放，拖动画面，单击头端进入下一帧。还剩 ${sampleFrames.length} 帧。`;
+  const mark=active().headPoints?.find(mark=>mark.frame===frame);
+  if(mark)paintSampleMark(mark.point);
+  $('#sample-redo').disabled=!mark;
+  $('#sample-status').textContent=`第 ${sampleIndex+1} / ${sampleFrames.length} 张 · ${mark?'已标记头端，可重标。':'单击标记头端，拖动可平移。'}`;
  }catch(error){if(request===sampleRequest)$('#sample-status').textContent=error.message}
 }
 for(const button of document.querySelectorAll('[data-sample-heads]')){
@@ -166,7 +180,7 @@ for(const button of document.querySelectorAll('[data-sample-heads]')){
    return available[start+Math.floor(Math.random()*(end-start))];
   });
   sampleBounds=(roi||[0,0,W,H]).slice();
-  sampleTransform=null;
+  sampleTransform=null;sampleIndex=0;
   sampler.showModal();void showSample();
  };
 }
@@ -196,11 +210,27 @@ sampleView.onpointerup=e=>{
  if(e.clientX<rect.left||e.clientX>=rect.right||e.clientY<rect.top||e.clientY>=rect.bottom)return;
  const point=[Math.floor((e.clientX-rect.left)*sampleCanvas.width/rect.width)+sampleBounds[0],
               Math.floor((e.clientY-rect.top)*sampleCanvas.height/rect.height)+sampleBounds[1]];
+ const frame=sampleFrames[sampleIndex];
+ if(!$('#sample-redo').disabled)return;
  remember();
- active().headPoints=[...(active().headPoints||[]),{frame:sampleFrames.shift(),point}];
+ active().headPoints=[...(active().headPoints||[]),{frame,point}];
+ paintSampleMark(point);refresh();$('#sample-redo').disabled=false;
+ const last=sampleIndex===sampleFrames.length-1;
+ $('#sample-status').textContent=last?'头端已标记，可重标或点击完成。':'头端已标记，即将进入下一帧。';
+ if(!last)sampleAdvance=setTimeout(()=>{sampleIndex++;void showSample();},650);
+};
+function paintSampleMark(point){
+ const c=sampleCanvas.getContext('2d'),s=sampleTransform.s;
+ c.save();c.beginPath();c.arc(point[0]-sampleBounds[0]+.5,point[1]-sampleBounds[1]+.5,5/s,0,2*Math.PI);
+ c.lineWidth=3/s;c.strokeStyle='#16372c';c.stroke();c.lineWidth=1.5/s;c.strokeStyle='#85ffd5';c.stroke();c.restore();
+}
+$('#sample-prev').onclick=()=>{if(sampleIndex>0){sampleIndex--;void showSample();}};
+$('#sample-redo').onclick=()=>{
+ clearTimeout(sampleAdvance);remember();
+ active().headPoints=active().headPoints.filter(mark=>mark.frame!==sampleFrames[sampleIndex]);
  refresh();void showSample();
 };
-$('#sample-skip').onclick=()=>{sampleFrames.shift();void showSample()};
+$('#sample-skip').onclick=()=>{if(sampleIndex+1<sampleFrames.length){sampleIndex++;void showSample();}else endSampling();};
 $('#sample-close').onclick=endSampling;
 $('#remove-sampled-head').onclick=()=>{
  if(busy||saved||!active()?.headPoints?.length)return;
@@ -579,9 +609,9 @@ function resetPan(){
  panX=panY=0;
  stage.style.transform='';
 }
-function fit(){
+function fit(reset=true){
  if(!W)return;
- resetPan();
+ if(reset)resetPan();
  const fitting=$('#zoom').value==='fit', style=getComputedStyle(viewport);
  const width=Math.max(1,viewport.clientWidth-parseFloat(style.paddingLeft)-parseFloat(style.paddingRight)-2);
  const height=Math.max(1,viewport.clientHeight-parseFloat(style.paddingTop)-parseFloat(style.paddingBottom)-2);
@@ -591,6 +621,9 @@ function fit(){
 function point(e){return AnnotationCoordinates.point(e.clientX,e.clientY,canvas.getBoundingClientRect(),W,H)}
 function inside(p){if(state?.chamber_mode&&!roi)return false;return !roi||(p[0]>=roi[0]&&p[0]<roi[2]&&p[1]>=roi[1]&&p[1]<roi[3])}
 let predictionRequest=null, predictionRevision=0;
+function predictionHint(ready){
+ canvasHint(ready?'正在生成虫体轮廓…':'正在加载分割模型（首次需数秒）…');
+}
 async function predictionResult(job,token,signal){
  const url='/api/prediction?job='+encodeURIComponent(job);
  while(!signal.aborted){
@@ -598,6 +631,7 @@ async function predictionResult(job,token,signal){
   const data=await response.json();
   if(!response.ok)throw Error(data.error||`HTTP ${response.status}`);
   if(response.status!==202)return {...data,mask:await decode(data.mask)};
+  if(!signal.aborted){state.model_ready=data.model_ready;predictionHint(data.model_ready);}
   await new Promise(resolve=>setTimeout(resolve,250));
  }
 }
@@ -614,7 +648,7 @@ async function predict(){
    const revision=predictionRevision;
    predictionRequest=new AbortController();
    const signal=AbortSignal.any([keyListeners.signal,predictionRequest.signal]);
-   setBusy(true);say(o.token?`正在修正线虫 ${selected} 的轮廓…`:`正在分割线虫 ${selected}，首次点选需要加载模型…`,'working');
+   setBusy(true);predictionHint(state.model_ready);say(o.token?`正在修正线虫 ${selected} 的轮廓…`:`正在分割线虫 ${selected}，首次点选需要加载模型…`,'working');
    try{
     // Wait for the job ID so the next choice can supersede exactly this request.
     ({job}=await annotationPost('/api/prediction',{replace_job:job,worm_id:selected,roi,
@@ -622,6 +656,7 @@ async function predict(){
      prediction_token:o.token,previous_candidate:o.candidate}));
     const data=await predictionResult(job,token,signal);
     if(!signal.aborted && state.token===token && active()===o && !saved){
+     state.model_ready=true;
      Object.assign(o,{mask:data.mask,area:data.area_px,token:data.prediction_token,candidate:data.candidate,
       candidates:data.candidates,headPoint:null,confirmed:false});
      say(data.refined?'已在上一轮轮廓基础上修正。检查完整虫体后，确认这条虫。':'已生成虫体轮廓。可追加点、切换候选或手工修正。');
@@ -630,7 +665,7 @@ async function predict(){
    if(revision===predictionRevision)break;
   }while(!keyListeners.signal.aborted && state.token===token && o===active() && !saved);
  }catch(error){say(`分割失败：${error.message}。可以撤销此次点选后重试。`,'error');}
- finally{predictionRequest=null;setBusy(false);draw();}
+ finally{predictionRequest=null;canvasHint('');setBusy(false);draw();}
 }
 function stroke(a,b){const c=editMask(active().mask);c.save();if(roi){c.beginPath();c.rect(roi[0],roi[1],roi[2]-roi[0],roi[3]-roi[1]);c.clip()}c.globalCompositeOperation=mode==='erase'?'destination-out':'source-over';c.lineWidth=+$('#brush').value;c.lineCap='round';c.lineJoin='round';c.strokeStyle='white';c.fillStyle='white';c.beginPath();c.moveTo(...a);c.lineTo(...b);c.stroke();c.beginPath();c.arc(b[0],b[1],c.lineWidth/2,0,Math.PI*2);c.fill();c.restore();draw()}
 canvas.onpointerdown=e=>{
@@ -698,7 +733,7 @@ $('#save').onclick=saveAnnotation;
 async function saveAnnotation(){if(busy||saved)return;const check=readiness();if(!check.ready){refresh();resolveBlocker(check.blockers[0]);return}if(poly.length){say('请先闭合或取消多边形。','error');return}setBusy(true);say(state.batch_deferred?'正在保存标注并加入队列…':'正在保存标注并准备分析…','working');try{await draftSaver?.flush();const method=analysisMethod();const response=await fetch('/save',{method:'POST',headers:{'Content-Type':'application/json','X-Annotation-Token':state.token},body:JSON.stringify({[state.chamber_mode?'chambers':'worms']:[...objects].map(([id,o])=>({id,roi:o.roi,mask:encodedMask(o.mask),head_point:o.headPoint||null,head_points:o.headPoints||[]})),roi,sam2_input_contrast:$('#tracking-contrast').value,measurement_mode:$('#pixel-mode').checked?'pixels':'physical',scale_um_per_px:$('#pixel-mode').checked?null:+$('#scale').value,calibration,analysis_profile:'current',centerline_method:method,head_detection:CURRENT_HEAD_DETECTION,provenance:'User-clicked SAM2 masks, individually reviewed and optionally brush-edited in Worm Studio'})});const data=await response.json();if(!response.ok)throw Error(data.error);saved=true;draftSaver?.stop();if(data.next_annotation){allowLeave=true;window.location.replace('/');return}if(data.queued){if(window.parent!==window){window.parent.postMessage({type:'annotation-queued'},location.origin);say('标注已加入队列，请选择下一个视频继续标定。');}else{location.assign('/studio');}return}if(data.progress_url){window.location.assign('/progress');return}$('#success-summary').textContent=`${data.worm_count} 条线虫 · 自动分析`;$('#saved-path').textContent=data.path;$('#success').hidden=false;$('#save-state').style.background='#35ac87';say(`已保存 ${data.worm_count} 条虫，正在准备分析。`);$('#close-success').focus()}catch(e){say(`保存失败：${e.message}`,'error')}finally{setBusy(false)}};
 $('#close-success').onclick=()=>$('#success').hidden=true;
 document.addEventListener('keydown',e=>{if($('#head-sampler').open||e.target.matches('input,select,textarea')||busy||saved)return;if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='z'){e.preventDefault();void undo()}else if(step===2&&['1','2','3'].includes(e.key)){e.preventDefault();setMode({'1':'sam_positive','2':'sam_negative','3':'erase'}[e.key])}else if(e.key==='Escape'){poly=[];setMode('view');draftSaver?.mark()}});
-new ResizeObserver(fit).observe(viewport);
+new ResizeObserver(()=>fit(false)).observe(viewport);
 async function init(){try{const response=await fetch('/state');if(!response.ok)throw Error('无法读取标注会话');state=await response.json();W=state.width;H=state.height;canvas.width=scratch.width=W;canvas.height=scratch.height=H;$('#video-name').textContent=state.sequence_total ? `标定 ${state.sequence_index}/${state.sequence_total} · ${state.video_name}` : state.video_name;$('#frame-label').textContent=`第 ${state.frame} 帧 / 共 ${state.frame_count} 帧`;$('#dimensions').textContent=`${W} × ${H}`;$('#model-label').textContent='智能分割';$('#scale').value=state.scale_um_per_px||'';$('#pixel-mode').checked=state.measurement_mode==='pixels';$('#physical-mode').checked=!$('#pixel-mode').checked;$('#anchor-slider').max=$('#anchor-frame').max=state.frame_count-1;resetFramePicker();await loadImage(base,'/image.png');
  if(state.chamber_mode){
   document.body.classList.add('chamber-annotation');
@@ -722,6 +757,10 @@ async function init(){try{const response=await fetch('/state');if(!response.ok)t
  const switched=window.history.state?.annotationSwitch;
  const transition=switched?.token===state.token?switched:null;
  await initDrafts(transition);
+ if(transition && draftSaver){
+  if(transition.view)restoreViewport(transition.view);
+  if(Number.isInteger(transition.fromFrame))say(`已切到第 ${state.frame} 帧（第 ${transition.fromFrame} 帧草稿已保留）。`);
+ }
  if(switched&&!transition)window.history.replaceState(null,'');
  if(active()?.confirmed&&!(state.chamber_mode&&step===3)){await calculateFrameMetrics({missingOnly:true});if(step!==1)$('#annotation-metrics-panel').scrollIntoView({block:'nearest'});}
  }catch(e){$('#loading').hidden=true;say(`加载失败：${e.message}`,'error')}}
@@ -743,17 +782,18 @@ function selectObjective(){
  $('#scale').value=magnification?profile.scales[magnification]:'';
  scalePoints=[];calibrationPending=false;
 }
+function changeToolForUnits(){if(step===1)setMode($('#physical-mode').checked?'scale_auto':'view');}
 function changeMeasurementMode(){
+ $('#calibration-preference').hidden=true;
  if($('#objective-mode').checked){
   selectObjective();
  }else if(calibration?.method==='objective'){
   calibration=null;$('#objective-select').value='';$('#scale').value='';
   $('#calibration-info').textContent='点击画面中的标尺线。';
  }
- if(step===1)setMode($('#physical-mode').checked?'scale_auto':'view');
- refresh();draw();
+ changeToolForUnits();refresh();draw();
 }
-$('#objective-select').onchange=()=>{selectObjective();refresh();draw()};
+$('#objective-select').onchange=()=>{$('#calibration-preference').hidden=true;selectObjective();refresh();draw()};
 $('#objective-mode').onchange=changeMeasurementMode;
 $('#pixel-mode').onchange=changeMeasurementMode;
 $('#physical-mode').onchange=changeMeasurementMode;
@@ -795,8 +835,17 @@ async function initDrafts(transition) {
  const indicator=$('#draft-status');
  try {
   const response=await fetch('/api/draft');if(!response.ok)throw Error('无法读取草稿');
-  const {body}=await response.json();
+  const {body,calibration_preference:pref}=await response.json();
   if(body)await restoreDraft(body,transition?.step);
+  else if(pref && !transition && !state.previous && !state.mask_correction){
+   const objective=pref.mode==='objective';
+   restoreUnits({pixelMode:pref.mode==='pixels',objectiveMode:objective,
+    calibration:objective?{method:'objective',magnification:pref.magnification}:null});
+   const hint=$('#calibration-preference');
+   hint.textContent=objective?`已沿用上次标定：${pref.magnification}× · 如换过物镜、相机或缩放过画面，请重新标定。`
+    :pref.mode==='pixels'?'已沿用上次选择：像素单位。':'已沿用上次选择：标尺标定，请测量本视频的标尺。';
+   hint.hidden=false;changeToolForUnits();refresh();draw();
+  }
   if(transition){
    if(!body&&!state.previous){
     if(state.chamber_mode){
@@ -927,7 +976,8 @@ async function switchAnchor(frame){
   const {token}=await annotationPost('/api/annotation-frame',{frame});
   const units=frameMetricsScaleReady()?{pixelMode:$('#pixel-mode').checked,scale:$('#scale').value,
    calibration,scalePoints:calibration?.points,scaleLength:$('#scale-length').value}:null;
-  window.history.replaceState({annotationSwitch:{token,step,units,roi,selected,
+  window.history.replaceState({annotationSwitch:{token,step,units,roi,selected,fromFrame:state.frame,
+   view:{zoom,fit:$('#zoom').value==='fit',panX,panY,left:viewport.scrollLeft,top:viewport.scrollTop},
    regions:state.chamber_mode?[...objects].map(([id,o])=>[id,o.roi]):null,
    contrast:$('#tracking-contrast').value}},'');
   draftSaver.stop();allowLeave=true;location.reload();
@@ -953,14 +1003,23 @@ $('#locate-worm').onclick=()=>{
  panBy(rect.left+viewport.clientWidth/2-image.left-(left+right)/2*zoom,rect.top+viewport.clientHeight/2-image.top-(top+bottom)/2*zoom,true);
  setMode('view');say(`已定位线虫 ${selected}；滚轮缩放，拖动画面平移。`);
 };
+function restoreViewport(view){
+ if(!view.fit)setZoom(view.zoom);
+ else {$('#zoom').value='fit';fit();}
+ panX=view.panX;panY=view.panY;
+ stage.style.transform=`translate(${panX}px, ${panY}px)`;
+ viewport.scrollLeft=view.left;viewport.scrollTop=view.top;
+}
 function zoomAt(value,x,y) {
  const before=canvas.getBoundingClientRect(), px=(x-before.left)/zoom, py=(y-before.top)/zoom;
- resetPan();
+ resetPan();setZoom(value);
+ const after=canvas.getBoundingClientRect();panBy(x-after.left-px*zoom,y-after.top-py*zoom,true);draw();
+}
+function setZoom(value){
  zoom=Math.max(.04,Math.min(6,value));let custom=$('#custom-zoom');
  if(!custom){custom=document.createElement('option');custom.id='custom-zoom';$('#zoom').append(custom)}
  custom.textContent=`${Math.round(zoom*100)}%`;custom.value=String(zoom);$('#zoom').value=String(zoom);
  base.style.width=canvas.style.width=`${W*zoom}px`;base.style.height=canvas.style.height=`${H*zoom}px`;
- const after=canvas.getBoundingClientRect();panBy(x-after.left-px*zoom,y-after.top-py*zoom,true);draw();
 }
 viewport.addEventListener('wheel',e=>{if(!state)return;e.preventDefault();zoomAt(zoom*Math.exp(-e.deltaY*.0015),e.clientX,e.clientY)},{passive:false});
 function isPromptTool(tool){return tool==='sam_positive'||tool==='sam_negative';}

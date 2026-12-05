@@ -1,6 +1,8 @@
 """Local processing status and opt-in, throttled child-process progress events."""
 from live_preview import discard_preview
 
+from collections import Counter
+import math
 import copy
 import hashlib
 import json
@@ -13,7 +15,16 @@ import time
 
 PHASE_LABELS = dict(tracking='虫体识别与跟踪', cleanup='轮廓检查与清理', quality='身份与接触检查', fit='姿态分析',
                     repair='交叉分支修正', temporal='前后帧时序修正', metrics='表型指标计算', export='视频导出与校验')
+PHASE_WEIGHTS = dict(tracking=45, cleanup=3, quality=3, fit=35, repair=6, temporal=6, metrics=4, export=10)
 _last_event = 0.
+
+
+def overall_percent(stages):
+    counts = Counter(stage['phase'] for stage in stages)
+    # Per-worm steps share the phase budget. Only scheduled phases count.
+    total = sum(PHASE_WEIGHTS[phase] for phase in counts)
+    observed = sum(s['fraction'] * PHASE_WEIGHTS[s['phase']] / counts[s['phase']] for s in stages)
+    return round(100 * observed / total, 1) if total else 0
 
 
 def summarize_quality(rows):
@@ -158,10 +169,37 @@ class PipelineProgress:
             self.data['detail'] = '正在加载模型与输入数据…'
             self.data['logs'] = ''
             self.active_started = time.time()
+            self.rate_origin = None
+            self.last_advance = None
             self.log_path = log
             self.event_path = log.parent / f'{self.run_id}-{index}.progress.json'
             self.data['stages'][index].update(status='running', detail=self.data['detail'])
             self.persist()
+
+    def _observe_rate(self, row, previous):
+        current, total, unit = row['current'], row['total'], row['unit']
+        now = time.monotonic()
+        if unit not in ('帧', '虫帧') or current is None or not total:
+            self.rate_origin = None
+        elif (self.rate_origin is None or previous['unit'] != unit or previous['total'] != total
+              or previous['detail'] != row['detail'] or current < previous['current']):
+            self.rate_origin = (current, row['fraction'], now)
+            self.last_advance = now
+        elif current > previous['current']:
+            start, fraction, since = self.rate_origin
+            self.last_advance = now
+            frames, elapsed = current - start, now - since
+            gain = row['fraction'] - fraction
+            if frames >= 5 and elapsed >= 1 and gain > 0:
+                row['frames_per_second'] = round(frames / elapsed, 2)
+                # Estimate this stage only. Include observed startup cost in the slower projection.
+                seconds = max(elapsed / gain, (time.time() - self.active_started) / row['fraction'])
+                row['remaining_seconds'] = math.ceil(seconds * (1 - row['fraction']))
+                return
+        elif now - self.last_advance < 15:
+            return
+        row.pop('frames_per_second', None)
+        row.pop('remaining_seconds', None)
 
     def poll(self):
         with self.lock:
@@ -178,6 +216,7 @@ class PipelineProgress:
                     row.update(current=current, total=total, unit=event.get('unit', '帧'),
                                detail=event.get('detail', ''))
                     if fraction is not None: row['fraction'] = max(row['fraction'], min(.99, max(0., float(fraction))))
+                    self._observe_rate(row, prior_row)
                     self.data['detail'] = row['detail']
                 except (OSError, ValueError, TypeError): pass
             if self.log_path and self.log_path.exists():
@@ -385,7 +424,7 @@ class PipelineProgress:
             result['finished_at'] = result.get('saved_finished_at') if historical else self.ended
             rows = result['stages']
             result['completed_stages'] = sum(s['status'] in ('complete', 'reused') for s in rows)
-            result['percent'] = round(100*sum(s['fraction'] for s in rows)/len(rows), 1) if rows else 0
+            result['percent'] = overall_percent(rows)
             result['token'] = self.token
             result['preview_run'] = self.run_id if self.preview_dir else None
             result['video_path'] = self.config.get('video') if self.config else None

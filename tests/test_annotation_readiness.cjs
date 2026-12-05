@@ -71,6 +71,19 @@ test('automatic calibration measures between tick centers in either orientation'
   }
 });
 
+test('monochrome scale bars require a straight shaft and contrast on both sides',()=>{
+  for(const [ink,bg,vertical] of [[255,80,false],[0,190,true],[255,210,true],[0,50,false]]){
+    const width=120,data=new Uint8ClampedArray(width*width*4).fill(bg);
+    for(let i=20;i<=90;i++)for(let j=48;j<=52;j++){
+      const p=4*(vertical?i*width+j:j*width+i);data.fill(ink,p,p+3);
+    }
+    const points=detectScaleBar({width,height:width,data},[50,50]);
+    assert.deepEqual(points,Math.abs(ink-bg)<65?null:vertical?[[50,20],[50,90]]:[[20,50],[90,50]]);
+  }
+  const check=annotationReadiness({...fixture,scale:2,objectiveMissing:true});
+  assert.equal(check.ready,false);assert.match(check.blockers[0].title,/显微镜拍摄倍率/);
+});
+
 test('chamber submissions require a reviewed mask and ROI in every slot', () => {
     const worm = {area:100, confirmed:true, roi:[0,0,50,50]};
     const inputs = {pixelMode:true, method:'body_sequence', worms:[worm,{...worm,roi:[50,0,100,50]}]};

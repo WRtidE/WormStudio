@@ -3,7 +3,8 @@
   const el = id => document.getElementById(id);
   let run = null, cursor = 0, newest = 0, paused = false, steps = 0, jump = false;
   let generation = 0, disposed = false, state = null, timer, controller;
-  let displayed = null, editing = false;
+  let displayed = null, editing = false, pendingEdit = null;
+  const editDialog = el('mask-edit-dialog');
   const terminal = new Set(['complete', 'failed', 'cancelled']);
   const views = document.querySelector('.live-views');
   const screen = document.querySelector('.live-screen');
@@ -133,12 +134,14 @@
       paused && !done ? '预览已暂停，后台继续计算' : '';
     playbackStatus.hidden = !playbackStatus.textContent;
     const edit = el('live-edit-mask');
-    edit.hidden = !paused || !state?.can_edit_preview_masks;
-    edit.disabled = editing || !displayed;
-    edit.textContent = editing ? '正在准备修正…' : state?.status==='running' ? '停止计算并修正此帧' : '修正此帧并重新处理';
+    edit.disabled = editing || !state?.can_edit_preview_masks || !Number.isInteger(displayed?.frame)
+      || displayed.frame < 0 || displayed.frame >= state.frames;
+    edit.textContent = editing ? '正在准备修正…' : '修正此帧掩膜';
     el('live-edit-note').hidden = !paused || !state?.can_edit_preview_masks;
   }
   function reset(next) {
+    if(editDialog.open)editDialog.close('cancel');
+    pendingEdit=null;paused=false;
     run = next; cursor = newest = steps = 0; jump = false; generation++;
     displayed = null;
     mainView.reset();
@@ -219,15 +222,25 @@
   el('live-pause').onclick = () => { paused = !paused; steps = 0; controls(); };
   el('live-next').onclick = () => { steps = 1; };
   el('live-latest').onclick = () => { jump = true; };
-  el('live-edit-mask').onclick = async () => {
-    if (!paused || !displayed || editing || !state?.can_edit_preview_masks) return;
-    const question = state.status==='running' ? '停止当前计算并修正' : '修正';
-    if (!window.confirm(`${question}第 ${displayed.frame} 帧的掩膜？已有结果会保留，保存修正后将另存新任务，从跟踪开始重新计算。`)) return;
-    editing = true; steps = 0; jump = false; controls();
+  el('live-edit-mask').onclick = () => {
+    if(el('live-edit-mask').disabled || pendingEdit)return;
+    pendingEdit={run,frame:displayed.frame,sequence:displayed.sequence,paused};
+    paused=true;steps=0;jump=false;controls();
+    const row=state.stages?.[state.active];
+    const count=row?.total && row.current!=null?`，当前步骤已处理 ${row.current} / ${row.total} ${row.unit}`:'';
+    el('mask-edit-progress').textContent=`源帧 ${displayed.frame} · 总进度 ${state.percent}%${count}。`;
+    el('mask-edit-confirm').textContent=state.status==='running'?'停止当前计算并进入修正':'进入修正';
+    editDialog.returnValue='cancel';editDialog.showModal();
+  };
+  editDialog.onclose = async () => {
+    const selection=pendingEdit;pendingEdit=null;
+    if(!selection || selection.run!==run)return;
+    if(editDialog.returnValue!=='edit' || !state.can_edit_preview_masks){paused=selection.paused;controls();return;}
+    editing = true;controls();
     window.WorkspaceLinks?.setPanelOpen(document.querySelector('.live-data-panel'), true);
-    const body = JSON.stringify({run, sequence: displayed.sequence}), token = state.token;
+    const body = JSON.stringify({run:selection.run, sequence:selection.sequence}), token = state.token;
     const note = el('live-edit-note');
-    note.textContent = `正在停止后台计算，准备源帧 ${displayed.frame} 的掩膜…`;
+    note.textContent = `正在停止后台计算，准备源帧 ${selection.frame} 的掩膜…`;
     try {
       for (let attempt = 0; attempt < 75 && !disposed; attempt++) {
         const response = await fetch('/api/edit-preview-mask', {method:'POST',

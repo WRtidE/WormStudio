@@ -45,6 +45,7 @@ class MaskPredictor:
         self.video = video
         self.origin = origin
         self.predictor = None
+        self.on_model_ready = None
         self.predictor_view = None
         self.prediction_cache = {}
 
@@ -92,6 +93,8 @@ class MaskPredictor:
             model = build_sam2(spec['config'], str(checkpoint), device=device,
                                apply_postprocessing=self.model_size != WORM21)
             self.predictor = SAM2ImagePredictor(model)
+            if self.on_model_ready:
+                self.on_model_ready()
         contrast = input_contrast(body.get('sam2_input_contrast', 'none'))
         view = (tuple(roi), contrast)
         if self.predictor_view != view:
@@ -138,6 +141,7 @@ def annotation_worker(connection, image, model_size, video, origin):
     # The child owns the model and Metal allocations for one annotation frame.
     with connection:
         predictor = MaskPredictor(image, model_size, video, origin)
+        predictor.on_model_ready = lambda: connection.send(('model_ready', None))
         while True:
             try:
                 body = connection.recv()

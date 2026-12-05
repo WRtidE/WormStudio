@@ -1,6 +1,21 @@
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const presentation=require('../web/analysis-presentation.js');
+test('desktop completion is limited to background terminal transitions and the top-level window',()=>{
+ const sent=[];
+ const page={document:{hidden:true},Notification:class {static permission='granted';constructor(title){sent.push(title);}}};
+ page.parent=page;
+ const running={status:'running',sample:'s'},done={...running,status:'complete'};
+ const notify=(a,b)=>presentation.notifyCompletion(a,b,page);
+ notify(null,done);notify(running,{...done,history_reopened:true});notify(running,{...done,batch:{running:true}});
+ page.document.hidden=false;notify(running,done);page.document.hidden=true;
+ page.parent={};notify(running,done);page.parent=page;notify(running,done);notify(done,done);
+ notify({...running,batch:{running:true}},{...done,batch:{result_items:[{status:'failed'}]}});
+ notify({status:'ready'},{...done,sample:'fast'});
+ assert.deepEqual(sent,['视频分析已完成','批量分析需要检查','视频分析已完成']);
+ page.Notification.permission='denied';notify(running,{...done,status:'failed'});assert.equal(sent.length,3);
+ page.Notification=undefined;notify(running,done);
+});
 test('quality checks and crop recovery have distinct progress labels',()=>{
  assert.equal(presentation.stage({name:'quality',phase:'quality'}),'身份与接触检查');
  assert.equal(presentation.stage({name:'crop-recovery',phase:'quality'}),'触边扩框与重跟踪');

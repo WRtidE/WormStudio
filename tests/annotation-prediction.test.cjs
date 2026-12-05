@@ -15,6 +15,7 @@ function fixture() {
       assert.equal(selector, '#tracking-contrast');
       return {value: 'edge_refine'};
     },
+    hints: [], canvasHint(message){context.hints.push(message);},
     state: {token: 'frame'}, keyListeners: new AbortController(), draw() {}, say() {},
     setBusy(value) { context.busy = value; },
     setTimeout: callback => setImmediate(callback),
@@ -32,7 +33,7 @@ function fixture() {
     assert.equal(url, '/api/prediction?job=work');
     assert.equal(options.headers['X-Annotation-Token'], 'frame');
     return {ok: true, status: ++polls === 1 ? 202 : 200, json: async () =>
-      polls === 1 ? {job: 'work'} : {mask: 'new', prediction_token: 'next', candidate: 0}};
+      polls === 1 ? {job: 'work',model_ready:true} : {mask: 'new', prediction_token: 'next', candidate: 0}};
   };
   vm.runInContext(predict,context);
   return {worm, context, run: () => context.predict()};
@@ -41,6 +42,9 @@ function fixture() {
 test('polling applies the completed mask and preserves refinement tokens', async () => {
   const {worm, context, run} = fixture();
   await run();
+  assert.match(context.hints[0],/加载分割模型/);
+  assert.match(context.hints[1],/生成虫体轮廓/);
+  assert.equal(context.hints.at(-1),'');
   assert.equal(worm.mask, 'new');
   assert.equal(worm.token, 'next');
   assert.equal(context.busy, false);

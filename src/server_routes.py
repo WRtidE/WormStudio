@@ -179,7 +179,7 @@ def create_server(annotation=None, progress=None, *, root=PROJECT_ROOT, annotati
             if not job or job.key != key or job.token != annotation.token or annotation.done.is_set():
                 self.respond(409, dict(error='本次预测已失效，请重新点选')); return
             if not job.future.done():
-                self.respond(202, dict(job=key)); return
+                self.respond(202, dict(job=key, model_ready=annotation.model_ready.is_set())); return
             try:
                 result = job.future.result()
             except (ValueError, KeyError, TypeError) as error:
@@ -761,8 +761,10 @@ def create_server(annotation=None, progress=None, *, root=PROJECT_ROOT, annotati
                 self.respond(200, result); return
             if annotation.done.is_set():
                 raise ValueError('当前标注已提交')
+            from workspace_sessions import remember_calibration
             if getattr(annotation, 'chamber_mode', False):
                 result = save_chambers(progress, annotation, body)
+                remember_calibration(annotation)
                 self.respond(200, result)
                 return
             result = annotation.save(body)
@@ -790,6 +792,7 @@ def create_server(annotation=None, progress=None, *, root=PROJECT_ROOT, annotati
                         result['queued'] = True
                 else:
                     result['progress_url'] = '/progress'
+            remember_calibration(annotation)
             self.respond(200, result)
 
         static = {

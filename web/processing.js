@@ -31,6 +31,7 @@ function drawBatch(data,items){
  }));
 }
 function draw(data){
+ AnalysisPresentation.notifyCompletion(latest,data,window);
  window.LivePreview?.update(data);
  latest=data;document.body.classList.remove('ready','preparing','running','complete','failed','cancelled');document.body.classList.add(data.batch?.running?'running':data.status);
  text('#video-name',data.video_name||'正在准备任务');
@@ -60,6 +61,7 @@ function draw(data){
  text('#current-detail',row?.detail||data.detail);
  const hasCount = row?.total > 0 && Number.isFinite(row.current);
  text('#unit-count',hasCount ? `本步已处理 ${row.current} / ${row.total} ${row.unit}` : row?.detail || data.detail || '等待启动');
+ text('#stage-rate',AnalysisPresentation.stageRate(row));
  text('#stage-elapsed',row ? `本步耗时 ${duration(row.seconds)}` : '');
  $('#task-bar').classList.toggle('indeterminate',!finished&&!row?.total);$('#task-bar i').style.width=finished?(data.status==='complete'?'100%':`${(row?.fraction||0)*100}%`):`${(row?.fraction||0)*100}%`;
  if(finished||row?.total)$('#task-bar').setAttribute('aria-valuenow',String(finished&&data.status==='complete'?100:Math.round((row?.fraction||0)*100)));else $('#task-bar').removeAttribute('aria-valuenow');

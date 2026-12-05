@@ -73,6 +73,26 @@ class ProgressTests(unittest.TestCase):
         self.assertEqual((group, sample, members[0]['chamber_id']), (saved['batch']['group_id'], config['sample'], 24))
         self.assertIsNotNone(p.idle_run())
 
+    def test_observed_rate_waits_for_frames_resets_between_passes_and_expires_on_stall(self):
+        p = self.progress
+        p.begin(0, self.base/'rate.log')
+        def observe(now, count, label='tracking'):
+            p.event_path.write_text(json.dumps(dict(current=count,total=100,detail=label)), encoding='utf-8')
+            with patch('pipeline_progress.time.monotonic', return_value=now), patch('pipeline_progress.time.time', return_value=p.active_started+now):
+                p.poll()
+            return p.snapshot()['stages'][0]
+        self.assertNotIn('remaining_seconds', observe(1, 3))
+        self.assertNotIn('remaining_seconds', observe(2, 6))
+        row = observe(4, 15)
+        self.assertEqual(row['frames_per_second'], 4)
+        self.assertGreaterEqual(row['remaining_seconds'], 22)
+        self.assertNotIn('frames_per_second', observe(20, 15))
+        self.assertEqual(p.snapshot()['percent'], 8.4)
+        self.assertNotIn('remaining_seconds', observe(21, 1, 'reverse'))
+        from pipeline_progress import overall_percent
+        rows = [dict(phase='fit', fraction=v) for v in (1, 0)] + [dict(phase='tracking', fraction=1)]
+        self.assertEqual(overall_percent(rows), 78.1)
+
     def test_actual_child_events_and_logs_reach_saved_status(self):
         log = self.base/'child.log'
         self.progress.begin(0, log)
@@ -80,7 +100,7 @@ class ProgressTests(unittest.TestCase):
         run_stage(dict(name='tracking', command=command), log, self.progress)
         state = self.progress.snapshot()
         self.assertEqual(state['stages'][0]['current'], 4)
-        self.assertAlmostEqual(state['percent'], 16.7)
+        self.assertAlmostEqual(state['percent'], 18.8)
         self.assertIn('real child output', state['logs'])
         persisted = json.loads((self.base/'pipeline-progress.json').read_text(encoding='utf-8'))
         self.assertNotIn('token', persisted)

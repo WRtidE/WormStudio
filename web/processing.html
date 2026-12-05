@@ -9,7 +9,7 @@
   <div class="progress-overview-heading"><h1 id="progress-title">正在准备处理</h1></div>
   <div id="dispatch-failure" hidden><p id="dispatch-error" role="status"></p><button id="retry-dispatch" class="small-button" type="button">重试写入并继续</button></div>
   <div id="current-stage" class="current-stage">
-    <div class="current-stage-line"><strong id="unit-count">等待启动</strong><span id="stage-elapsed"></span></div>
+    <div class="current-stage-line"><strong id="unit-count">等待启动</strong><span id="stage-rate"></span><span id="stage-elapsed"></span></div>
     <div id="task-bar" class="progress-track task-bar indeterminate" role="progressbar" aria-label="当前阶段进度" aria-valuemin="0" aria-valuemax="100"><i></i></div>
   </div>
   <div class="progress-overview-values"><span><span id="percent-label">总进度</span> <strong id="overall-percent">0%</strong></span>
@@ -38,7 +38,7 @@
       </div>
     </details>
   </div>
-  <p id="live-playback-status" class="live-playback-status" role="status" hidden></p><div class="live-controls" data-resizable="播放控制" data-resize-axis="x"><button id="live-pause" aria-pressed="false">暂停画面</button><button id="live-edit-mask" hidden disabled title="停止当前计算，修正这一帧的掩膜后重新处理；原结果保留">停止计算并修正此帧</button><button id="live-next" disabled>下一张预览</button><button id="live-latest" disabled>跳到最新</button><label>播放上限 <select id="live-speed"><option value="12">12 帧/秒</option><option value="24" selected>24 帧/秒</option><option value="60">60 帧/秒</option></select></label><span id="preview-retry" role="status" hidden>预览中断，正在重试</span></div>
+  <p id="live-playback-status" class="live-playback-status" role="status" hidden></p><div class="live-controls" data-resizable="播放控制" data-resize-axis="x"><button id="live-pause" aria-pressed="false">暂停画面</button><button id="live-edit-mask" disabled>修正此帧掩膜</button><button id="live-next" disabled>下一张预览</button><button id="live-latest" disabled>跳到最新</button><label>播放上限 <select id="live-speed"><option value="12">12 帧/秒</option><option value="24" selected>24 帧/秒</option><option value="60">60 帧/秒</option></select></label><span id="preview-retry" role="status" hidden>预览中断，正在重试</span></div>
   <aside class="live-data-panel" data-floating-panel="画面说明" data-collapsed="true"><p id="live-edit-note" class="help" role="status" hidden>修改将停止后台计算；保存修正后重新跟踪和计算指标，原结果保留。</p>
 
   <p id="live-detail" class="live-detail"></p>
@@ -46,6 +46,11 @@
   </aside>
 </section>
 
+<dialog id="mask-edit-dialog" aria-labelledby="mask-edit-title">
+  <h2 id="mask-edit-title">修正此帧掩膜</h2><p id="mask-edit-progress"></p>
+  <p>保存修正后，这一帧会作为补充锚帧另存为新任务，并从跟踪阶段重新计算。原任务已有的结果完整保留。</p>
+  <form method="dialog" class="footer-actions"><button id="mask-edit-cancel" value="cancel" autofocus>返回预览</button><button id="mask-edit-confirm" value="edit" class="primary">进入修正</button></form>
+</dialog>
 <section id="error-card" class="progress-card error-card" hidden><h2>需要检查</h2><p id="error-text"></p><div class="footer-actions"><button id="error-retry" class="primary">重试</button><button id="error-review" class="secondary">重新标注本视频</button><button id="error-new" class="secondary">选择新视频</button></div><p class="help">已完成的结果会保留。你可以选择新视频继续处理；重新标注或修改参数后，程序会自动另存一份结果。</p></section>
 <details class="processing-details"><summary>处理步骤与任务信息</summary><div class="processing-detail-content"><p id="current-detail" class="help"></p><ol id="stage-list" class="stage-list"></ol><dl class="processing-facts"><div><dt>视频帧数</dt><dd id="total-frames">—</dd></div><div><dt>线虫数量</dt><dd id="total-worms">—</dd></div><div><dt>计算设备</dt><dd id="device">—</dd></div><div><dt>样本名称</dt><dd id="sample">—</dd></div><div><dt>保存位置</dt><dd id="output-path">—</dd></div></dl></div></details>
 </main><footer class="processing-footer"><span id="last-update" role="status"></span><details class="processing-actions" hidden><summary>更多操作</summary><div class="footer-actions"><button id="finish-session" class="secondary" hidden>完成并退出 <span>→</span></button><button id="review-video" class="secondary" hidden>重新标注本视频</button><button id="new-video" class="primary" hidden>选择新视频 <span>→</span></button></div></details></footer>

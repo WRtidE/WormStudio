@@ -845,6 +845,7 @@
       if(busy || revision!==resultRevision || request<appliedPoll)return;
       appliedPoll=request;
       if (data.unchanged) return;
+      AnalysisPresentation.notifyCompletion(progress,data,window);
       const previousStatus = progress?.status;
       if($('#status-text').classList.contains('session-error') && (previousStatus!==data.status || progress.sample!==data.sample))status('');
       const batchEnded=!!progress?.batch?.running && !data.batch?.running;
@@ -889,7 +890,10 @@
       }
       if (data.status === 'preparing' && !data.batch?.running && ['annotation','progress'].includes(view))
         status(data.annotation_active && view==='annotation'?'正在标注 · 草稿自动保存到本机':data.detail||'正在准备任务');
-      if (data.status === 'running' && view !== 'progress') status(`正在处理 ${data.video_name}`);
+      if (data.status === 'running') {
+        const speed=AnalysisPresentation.stageRate(data.stages?.[data.active]);
+        status([`正在处理 ${data.video_name}`,speed].filter(Boolean).join(' · '));
+      }
       if(AnalysisPresentation.awaitingDispatch(data))status(data.batch.dispatch_error,true);
       renderActions();
     } catch {

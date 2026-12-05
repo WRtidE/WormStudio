@@ -379,6 +379,60 @@ def save_draft(annotation,body):
     return dict(saved=True,revision=path.name)
 
 
+def remember_calibration(annotation):
+    """Remember the mode, never reuse another video's measured scale or coordinates."""
+    if hasattr(annotation, 'correction_source'):
+        return
+    from run_storage import replace_bytes
+    config = annotation.result
+    preference = dict(mode=config['measurement_mode'])
+    objective = config.get('objective_calibration')
+    if objective:
+        preference = dict(mode='objective', profile=objective['profile'], magnification=objective['magnification'])
+    path = annotation.root/'config/calibration.local.json'
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        replace_bytes(path, json.dumps(preference).encode('utf-8'))
+    except OSError:
+        pass  # A preference write cannot undo a successful annotation.
+
+
+def last_calibration(annotation):
+    if not getattr(annotation, 'opened_new_video', False) or annotation.path.exists():
+        return None
+    from measurement_units import OBJECTIVE_PROFILE, OBJECTIVE_PX_PER_M
+    try:
+        pref = json.loads((annotation.root/'config/calibration.local.json').read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(pref, dict):
+        return None
+    mode = pref.get('mode')
+    if mode == 'objective':
+        mag = pref.get('magnification')
+        if pref.get('profile') != OBJECTIVE_PROFILE or not isinstance(mag, str) or mag not in OBJECTIVE_PX_PER_M:
+            return None
+    elif mode not in ('pixels', 'physical'):
+        return None
+    # Opening the same video from the library can give it a fresh sample name.
+    video = Path(annotation.video)
+    for run in (annotation.root/'outputs').glob('*/'):
+        config = run/'pipeline-config.json'
+        try:
+            if config.is_file():
+                saved = json.loads(config.read_text(encoding='utf-8'))
+            else:
+                record = run/'manual-initialization/annotation.json'
+                if not record.is_file():
+                    continue
+                saved = json.loads(record.read_text(encoding='utf-8'))['config']
+            if Path(saved['video']) == video:
+                return None
+        except (OSError, ValueError, TypeError, KeyError):
+            continue
+    return pref
+
+
 def get_draft(annotation):
     for path in sorted(draft_folder(annotation).glob('*.json'),key=lambda p:p.stat().st_mtime_ns,reverse=True):
         try: record=json.loads(path.read_text(encoding='utf-8'))
@@ -386,7 +440,8 @@ def get_draft(annotation):
         if record.get('identity')==annotation.identity:
             if record.get('body',{}).get('submitted'): return dict(body=None)
             return record
-    return dict(body=None)
+    pref = last_calibration(annotation)
+    return dict(body=None, calibration_preference=pref) if pref else dict(body=None)
 
 
 def draft_folder(annotation):

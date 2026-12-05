@@ -49,7 +49,25 @@
     if(data.status==='preparing')return data.annotation_active?'annotation':'progress';
     return data.status==='complete'?'results':'progress';
   }
-  const presentation={text,stage,error,totalsReady,sessionView,awaitingDispatch};
+  function stageRate(row){
+    if(row?.status!=='running' || !(row.frames_per_second>0) || !Number.isFinite(row.remaining_seconds))return '';
+    const seconds=row.remaining_seconds;
+    const eta=[Math.floor(seconds/60),seconds%60].map(n=>String(n).padStart(2,'0')).join(':');
+    return `${row.frames_per_second.toFixed(1)} ${row.unit}/秒 · 本步约剩余 ${eta}`;
+  }
+  function notifyCompletion(previous,data,page){
+    if(!previous || data.history_reopened || data.batch?.running || page.parent!==page || !page.document?.hidden)return;
+    const batch=previous.batch?.running;
+    const dispatch=!!data.batch?.dispatch_error;
+    if(!batch && (dispatch || (previous.status===data.status && previous.sample===data.sample && previous.finished_at===data.finished_at)))return;
+    if(!dispatch && !['complete','failed'].includes(data.status))return;
+    const failed=dispatch || data.status==='failed' || (batch && data.batch.result_items?.some(item=>item.status==='failed'));
+    try{
+      if(page.Notification?.permission==='granted')
+        new page.Notification((batch?'批量分析':'视频分析')+(failed?'需要检查':'已完成'),{body:batch?'打开工作台查看队列结果。':data.video_name});
+    }catch{ /* Notifications are optional on the current desktop. */ }
+  }
+  const presentation={text,stage,error,totalsReady,sessionView,awaitingDispatch,stageRate,notifyCompletion};
   if(typeof window!=='undefined')window.AnalysisPresentation=presentation;
   if(typeof module!=='undefined'&&module.exports)module.exports=presentation;
 })();

@@ -59,6 +59,30 @@ class ManualAnnotationTests(unittest.TestCase):
     def tearDown(self):
         self.patch.stop(); self.temp.cleanup()
 
+    def test_only_new_videos_inherit_verified_objective_preference(self):
+        from measurement_units import OBJECTIVE_PROFILE, objective_scale
+        from workspace_sessions import get_draft, remember_calibration, save_draft
+        from shutil import copyfile
+        old = manual.Annotation(self.settings)
+        objective=dict(method='objective',profile=OBJECTIVE_PROFILE,magnification='10')
+        old.save(dict(self.body, calibration=objective, scale_um_per_px=objective_scale('10')))
+        remember_calibration(old)
+        source=Path(old.video)
+        reopened=manual.Annotation.from_video(source, root=self.root)
+        self.assertNotIn('calibration_preference', get_draft(reopened))
+        new=source.with_name('new.mp4')
+        copyfile(source,new)
+        fresh=manual.Annotation.from_video(new, root=self.root)
+        self.assertEqual(get_draft(fresh)['calibration_preference'], dict(mode='objective',profile=OBJECTIVE_PROFILE,magnification='10'))
+        save_draft(fresh, dict(scale='1.2'))
+        self.assertEqual(get_draft(fresh)['body']['scale'], '1.2')
+        save_draft(fresh, dict(submitted=True))
+        self.assertNotIn('calibration_preference', get_draft(fresh))
+        old.result.pop('objective_calibration')
+        remember_calibration(old)
+        pref=json.loads((self.root/'config/calibration.local.json').read_text())
+        self.assertEqual(pref, dict(mode='physical'))
+
     def test_changing_tracking_contrast_preserves_prior_run_and_confirmed_seed(self):
         old = manual.Annotation(self.settings)
         old.save(self.body)
@@ -490,7 +514,9 @@ class ManualAnnotationTests(unittest.TestCase):
                 self.assertEqual(code, 202)
                 self.assertTrue(started.wait(3))
                 status_url = '/api/prediction?job=' + accepted['job']
-                self.assertEqual(request(status_url)[0], 202)
+                self.assertEqual(request(status_url), (202, dict(job=accepted['job'],model_ready=False)))
+                annotation.model_ready.set()
+                self.assertTrue(request(status_url)[1]['model_ready'])
                 self.assertEqual(request('/state')[1]['frame'], 0)
                 with self.assertRaises(urllib.error.HTTPError) as error:
                     request(status_url, auth={})

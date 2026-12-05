@@ -1,15 +1,15 @@
 'use strict';
 
 // Shared by the step indicators, repair links, and save guard.
-function annotationReadiness({scale, pixelMode = false, calibrationPending = false, worms, method, chamberMode = false, algorithmIssue = ''}) {
-    const scaleReady = pixelMode || (Number.isFinite(Number(scale)) && Number(scale) > 0 && !calibrationPending);
+function annotationReadiness({scale, pixelMode = false, objectiveMissing = false, calibrationPending = false, worms, method, chamberMode = false, algorithmIssue = ''}) {
+    const scaleReady = pixelMode || (!objectiveMissing && Number.isFinite(Number(scale)) && Number(scale) > 0 && !calibrationPending);
     const confirmed = worms.filter(w => w.area >= 20 && w.confirmed && (!chamberMode || w.roi)).length;
     const masksReady = worms.length > 0 && confirmed === worms.length;
     const methodReady = method === 'body_sequence' && !algorithmIssue && (chamberMode || worms.length === 1);
     const blockers = [];
     if (!scaleReady) blockers.push({
-        key: 'scale', step: 1, title: calibrationPending ? '标尺测量尚未完成' : '尺寸标定未完成',
-        action: '去完成尺寸标定'
+        key: 'scale', step: 1, title: objectiveMissing ? '请选择显微镜拍摄倍率' : calibrationPending ? '标尺测量尚未完成' : '尺寸标定未完成',
+        action: objectiveMissing ? '选择拍摄倍率' : '去完成尺寸标定'
     });
     if (!masksReady) blockers.push({
         key: 'masks', step: 2, title: '虫体掩膜还需确认',
@@ -32,14 +32,31 @@ function measureCalibration(points, length) {
     return {scale, distance, calibration: {points: points.map(p => p.slice()), length_um: Number(length)}};
 }
 
-// Find the colored component under the click in unscaled source pixels. Use its
+// Find the clicked component in source pixels. Use its
 // horizontal or vertical projections to distinguish a straight bar from text.
 function detectScaleBar({data, width, height}, [x, y]) {
     const seed = y * width + x;
     const color = data.subarray(seed * 4, seed * 4 + 3);
     const low = Math.min(...color), chroma = Math.max(...color) - low;
-    if (chroma < 55) return null;
-    const hue = Array.from(color, channel => (channel - low) / chroma);
+    const monochrome = chroma <= 25 && (low >= 215 || low + chroma <= 40);
+    if (!monochrome && chroma < 55) return null;
+    function contrasts(pixel) {
+        const p = 4*pixel;
+        const light = (data[p]+2*data[p+1]+data[p+2])/4;
+        return low >= 215 ? low-light >= 65 : light-low >= 65;
+    }
+    if (monochrome) {
+        // A blank bright field can occupy millions of pixels. Look across the clicked
+        // shaft before allocating and flooding its component.
+        const limit = Math.ceil(Math.max(width,height)/6)+2;
+        const hasFlank = (stride, room) => {
+            for (let d=1; d<=Math.min(room,limit); d++) if (contrasts(seed+d*stride)) return true;
+            return false;
+        };
+        if (!(hasFlank(-width,y) && hasFlank(width,height-y-1)) &&
+            !(hasFlank(-1,x) && hasFlank(1,width-x-1))) return null;
+    }
+    const hue = monochrome ? null : Array.from(color, channel => (channel - low) / chroma);
     const visited = new Uint8Array(width * height);
     const queue = [seed];
     visited[seed] = 1;
@@ -49,7 +66,8 @@ function detectScaleBar({data, width, height}, [x, y]) {
         const offset = 4 * pixel;
         const r = data[offset], g = data[offset + 1], b = data[offset + 2];
         const base = Math.min(r, g, b), range = Math.max(r, g, b) - base;
-        if (range >= 45 && Math.abs((r-base)/range - hue[0]) < .30 &&
+        if (monochrome ? range <= 32 && Math.abs(base - low) <= 28 :
+            range >= 45 && Math.abs((r-base)/range - hue[0]) < .30 &&
             Math.abs((g-base)/range - hue[1]) < .30 && Math.abs((b-base)/range - hue[2]) < .30) {
             queue.push(pixel);
         }
@@ -80,6 +98,17 @@ function detectScaleBar({data, width, height}, [x, y]) {
         if (across[i] >= span * .9) shaft.push(i);
     }
     if (!shaft.length || shaft.at(-1) - shaft[0] + 1 !== shaft.length) return null;
+    if (monochrome) {
+        // Verify both flanks along the shaft to reject broad backgrounds and low-contrast edges.
+        const sides = [shaft[0]-2, shaft.at(-1)+2];
+        if (sides[0] < 0 || sides[1] >= across.length) return null;
+        let contrast = 0;
+        for (let i=1; i<=5; i++) {
+            const along = first + Math.round((span-1)*i/6);
+            if (sides.every(side => contrasts(horizontal ? side*width+along : along*width+side))) contrast++;
+        }
+        if (contrast < 4) return null;
+    }
     const center = (shaft[0] + shaft.at(-1)) / 2;
     // End caps, when present, are measured from center to center.
     const capHeight = Math.max(shaft.length + 3, shaft.length * 1.45);

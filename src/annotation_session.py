@@ -114,6 +114,7 @@ class Annotation:
         self.worker = None
         self.connection = None
         self.predict_lock = threading.Lock()
+        self.model_ready = threading.Event()
 
     @classmethod
     def from_video(cls, video, *, root=PROJECT_ROOT, preview_seconds=None):
@@ -122,7 +123,9 @@ class Annotation:
                         crop_xyxy=None, scale_um_per_px=None, measurement_mode='pixels', groups=[], review_intervals=[],
                         centerline_method=CURRENT_METHOD,
                         sam2_model=single_worm_default(root), analysis_profile='current', head_detection=CURRENT_HEAD_DETECTION)
-        return cls(settings, root=root, preview_seconds=preview_seconds)
+        session = cls(settings, root=root, preview_seconds=preview_seconds)
+        session.opened_new_video = True
+        return session
 
     def predict(self, body, *, token=None):
         with self.predict_lock:
@@ -133,6 +136,7 @@ class Annotation:
             if not is_darwin():
                 if self.local_predictor is None:
                     self.local_predictor = MaskPredictor(self.image, self.model_size, self.video, self.crop[:2])
+                    self.local_predictor.on_model_ready = self.model_ready.set
                 return self.local_predictor.predict(body)
             if self.worker is None:
                 ctx = multiprocessing.get_context('spawn')
@@ -149,6 +153,9 @@ class Annotation:
             try:
                 self.connection.send(body)
                 status, result = self.connection.recv()
+                if status == 'model_ready':
+                    self.model_ready.set()
+                    status, result = self.connection.recv()
             except (EOFError, OSError) as error:
                 self._close_worker()
                 raise RuntimeError('SAM2 标注进程已退出，可重新点选') from error
@@ -169,10 +176,12 @@ class Annotation:
             self.worker.join()
         self.worker.close()
         self.worker = self.connection = None
+        self.model_ready.clear()
 
     def release_predictor(self):
         with self.predict_lock:
             self._close_worker()
+            self.model_ready.clear()
             if self.local_predictor is not None:
                 model = self.local_predictor.predictor
                 device = model.device.type if model is not None else None
@@ -213,7 +222,7 @@ class Annotation:
             width=self.image.shape[1],height=self.image.shape[0],token=self.token,
             measurement_mode=self.settings.get('measurement_mode','physical'),scale_um_per_px=self.settings.get('scale_um_per_px'),video_name=Path(self.video).name,
             frame_count=self.n,frame_seconds=self.frame_seconds if math.isfinite(self.frame_seconds) and self.frame_seconds>=0 else None,
-            sam2_model=self.model_size,sam2_model_size=self.model['size'],sam2_model_label=self.model['label'],
+            model_ready=self.model_ready.is_set(),sam2_model=self.model_size,sam2_model_size=self.model['size'],sam2_model_label=self.model['label'],
             sam2_input_contrast=self.settings.get('sam2_input_contrast','none'),
             head_detection=self.settings.get('head_detection','twardis'),
             centerline_method=self.settings.get('centerline_method',CURRENT_METHOD),previous=None)
