@@ -14,9 +14,21 @@ def phenotype_results(folder):
         with (folder/'worm_summary.csv').open(encoding='utf-8-sig', newline='') as handle:
             rows = list(csv.DictReader(handle))
     result = present_report(report, rows)
-    plan = folder/'review-intervals.json'
-    if plan.is_file():
-        result['review_plan'] = json.loads(plan.read_text(encoding='utf-8'))
+    plan_path = folder/'review-intervals.json'
+    if plan_path.is_file():
+        try:
+            plan = json.loads(plan_path.read_text(encoding='utf-8'))
+        except (OSError, ValueError):
+            plan = None
+        intervals = plan.get('intervals') if isinstance(plan, dict) else None
+        if isinstance(intervals, list) and all(isinstance(task, dict) and
+                all(type(task.get(key)) is int for key in ('worm_id', 'start', 'end', 'target'))
+                and 0 <= task['start'] <= task['target'] <= task['end'] for task in intervals):
+            result['review_plan'] = plan
+        elif (folder/'per_frame_metrics.csv').is_file():
+            from review_intervals import build_intervals
+            with (folder/'per_frame_metrics.csv').open(encoding='utf-8-sig', newline='') as handle:
+                result['review_plan'] = build_intervals(csv.DictReader(handle))
     return result
 
 
@@ -221,7 +233,7 @@ def present_report(report, rows):
         activity = row.get('activity_class_provisional','unknown_insufficient_valid_data')
         result['worms'].append(dict(worm_id=number(row.get('worm_id')),frames=total,valid_frames=valid,mask_valid_frames=masks,
             identity_note=identity_note,identity_valid_frames=identity_frames,
-            metrics=metrics,head=dict(confirmed=confirmed, manual_available=manual_available,label='人工确认 + 自动候选' if head_status=='mixed_head_assignments' else
+            metrics=metrics,head=dict(confirmed=confirmed, confirmation_needed=strict and not manual_available,label='人工确认 + 自动候选' if head_status=='mixed_head_assignments' else
                 '人工已确认' if confirmed else '外观＋相对摆动候选，待确认' if head_status in ('unconfirmed_relative_motion_candidate','unconfirmed_appearance_candidate','unconfirmed_temporal_candidate') else 'TWARDIS 候选，待确认' if head_status=='unconfirmed_twardis_motion_candidate' else
                 '候选，待确认' if candidate else '未确认',note=head_note),
             activity=dict(code=activity,label='B · 慢速局部活动' if activity=='B' and 'head_cycle_amplitude_deg' in row else activity_labels.get(activity,'无法分类'),provisional=activity in ('A','B','C')),

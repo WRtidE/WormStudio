@@ -7,6 +7,20 @@ from result_metrics import phenotype_results
 
 
 class PhenotypeResultTests(unittest.TestCase):
+    def test_damaged_optional_review_plan_preserves_summary_and_recovers_saved_intervals(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder)
+            (path/'summary.json').write_text('{"worms":[]}', encoding='utf-8')
+            plan = path/'review-intervals.json'
+            plan.write_text('{', encoding='utf-8')
+            self.assertEqual(phenotype_results(path)['worms'], [])
+            (path/'per_frame_metrics.csv').write_text('worm_id,frame,source_valid\n1,4,0\n', encoding='utf-8')
+            for damaged in ('{', '{"intervals":[null]}'):
+                plan.write_text(damaged, encoding='utf-8')
+                task, = phenotype_results(path)['review_plan']['intervals']
+                self.assertEqual((task['worm_id'], task['kind'], task['target']), (1, 'source', 4))
+                self.assertEqual(plan.read_text(encoding='utf-8'), damaged)
+
     def test_twardis_candidate_is_visible_with_unknown_coverage(self):
         row=dict(worm_id=1,frames=120,valid_frames=100,mask_valid_frames=120,
             head_status='unconfirmed_twardis_motion_candidate',head_known_frames=80,
@@ -72,6 +86,7 @@ class PhenotypeResultTests(unittest.TestCase):
         report=dict(quality_schema_version='wormstudio-quality-v2')
         worm=present_report(report,[row])['worms'][0]
         metrics={m['key']:m for m in worm['metrics']}
+        self.assertTrue(worm['head']['confirmation_needed'])
         self.assertIsNone(metrics['head_cycle_amplitude_deg']['value'])
         self.assertIsNone(metrics['head_cycle_frequency_hz']['value'])
         self.assertEqual([m['count'] for m in worm['movement']],[None,None,60])

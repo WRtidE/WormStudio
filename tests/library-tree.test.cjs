@@ -31,7 +31,14 @@ test('tree edits keep pending uploads and uploads registered during a tree reque
 
 test('a saved video starts and progress refreshes while the next upload is pending',async()=>{
  const nodes=new Map(),requests=[],uploads=[],ready={status:'ready',batch:{running:false},token:'token'};
- const $=id=>{if(!nodes.has(id))nodes.set(id,{value:'',firstChild:{},close(){}});return nodes.get(id)};
+ const $=id=>{
+  if(!nodes.has(id)){
+   const classes=new Set();
+   nodes.set(id,{value:'',firstChild:{},close(){},style:{},
+    classList:{add:key=>classes.add(key),remove:key=>classes.delete(key),contains:key=>classes.has(key)}});
+  }
+  return nodes.get(id);
+ };
  const c=vm.createContext({$, $$:()=>[],files:[],folders:[],terminal:['ready','complete','failed','cancelled'],
   progressModule:{fetchProgress:()=>c.jsonRequest('/api/progress')},
   busy:false,localFile:false,connected:true,progress:ready,view:'preview',mode:'phenotype',initialized:true,
@@ -55,7 +62,7 @@ test('a saved video starts and progress refreshes while the next upload is pendi
   }
  });
  const run=script=>vm.runInContext(script,c);
- run(studioPart('const canStart =','function sizeLabel')+studioPart('function renderActions()','async function batchAction')+
+ run(studioPart('const canStart =','function sizeLabel')+studioPart('function status(message','function renderFiles()')+studioPart('function renderActions()','async function batchAction')+
   studioPart('async function importFiles(','async function droppedFiles(')+studioPart('function queueImport(','function upload(')+
   studioPart('async function prepareToLeave()','function renderLinkedRuns()')+
   studioPart('async function start(item','frame.addEventListener(\'load\''));
@@ -70,7 +77,13 @@ test('a saved video starts and progress refreshes while the next upload is pendi
  c.selectedId='one';c.serverState={...ready,status:'running',percent:47};
  await run('poll()');assert.equal(c.progress.percent,47);
  assert.equal($('#cancel-run').hidden,false);
+ c.view='progress';c.serverState={...ready,status:'failed',error:'PermissionError: [Errno 13]'};
+ await run('poll()');assert.equal($('#status-text').classList.contains('session-error'),true);
+ assert.doesNotMatch($('#status-text').textContent,/Errno/);
+ assert.equal($('[data-view="progress"]').disabled,false);
  c.serverState=ready;await run('poll()');
+ assert.equal($('#status-text').classList.contains('session-error'),false);
+ c.view='preview';
  assert.equal($('#cancel-run').hidden,true);
  const file=c.files[0];await run('start(selected(), selected().path)');
  assert.equal(c.view,'annotation');

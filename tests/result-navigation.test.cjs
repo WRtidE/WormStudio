@@ -129,7 +129,7 @@ test('seeking and read-only results cannot stage head choices, and clearing disc
 test('the review banner opens the recommended frame for the selected worm and hides when quality needs no action',()=>{
  const source=fs.readFileSync(require.resolve('../web/studio-results.js'),'utf8'),calls=[],nodes=new Map();
  const el=id=>{if(!nodes.has(id))nodes.set(id,{});return nodes.get(id);};
- const subject={worm_id:2,head:{manual_available:true},metrics:[]};
+ const subject={worm_id:2,head:{confirmation_needed:false},metrics:[]};
  const report={worms:[subject],review_plan:{intervals:[]}};
  const ctx=vm.createContext({el,text:(id,v)=>{el(id).textContent=v},timeline:null,latest:{sample:'sample',phenotypes:report},
   renderPhenotypes:{selected:()=>2},openFrame:(...args)=>calls.push(args)});
@@ -137,6 +137,6 @@ test('the review banner opens the recommended frame for the selected worm and hi
  ctx.updateReviewAction();assert.equal(el('review-action-bar').hidden,true);
  report.review_plan.intervals=[{worm_id:9,target:1},{worm_id:2,target:4,action:'inspect'},{worm_id:2,target:7,action:'confirm_head'}];
  ctx.updateReviewAction();el('review-action-go').onclick();assert.deepEqual(calls,[[2,7,true]]);
- report.review_plan.intervals=[];subject.head.manual_available=false;subject.metrics=[{key:'head_cycle_amplitude_deg',value:null}];
+ report.review_plan.intervals=[];subject.head.confirmation_needed=true;subject.metrics=[{key:'head_cycle_amplitude_deg',value:null}];
  ctx.updateReviewAction();assert.equal(el('review-action-bar').hidden,false);
 });

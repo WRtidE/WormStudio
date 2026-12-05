@@ -68,7 +68,7 @@ window.StudioResults = (() => {
     const selected=renderPhenotypes.selected();
     const report=latest?.phenotypes, subject=report?.worms.find(w=>w.worm_id===selected);
     const tasks=(timeline?.review_plan || report?.review_plan)?.intervals.filter(t=>t.worm_id===selected) || [];
-    const missing=subject && !subject.head?.manual_available && subject.metrics.some(m=>m.key.startsWith('head_cycle_') && m.value==null);
+    const missing=subject?.head?.confirmation_needed;
     const bar=el('review-action-bar');
     bar.hidden=!tasks.length && !missing;
     if(bar.hidden)return;
