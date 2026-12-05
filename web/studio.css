@@ -32,6 +32,11 @@
 .result-view-tools output {min-width:42px;text-align:center;font-size:11px;color:#66765a;font-variant-numeric:tabular-nums}
 .result-screen #result-video-message:not([hidden]) {position:absolute;bottom:14px;margin:0 14px;pointer-events:none}
 .head-status-card {border:1px solid #dfe5d6;padding:13px;border-radius:8px;margin:16px 0;background:#fafbf7}
+#review-action-bar:not([hidden]) {display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+#head-staged {border-top:1px solid #dfe5d6;margin-top:12px;padding-top:10px}
+#head-staged ul {list-style:none;padding:0}
+#head-staged li {display:flex;align-items:center;justify-content:space-between;gap:8px;margin:5px 0}
+.summary-trend-chart svg {cursor:crosshair}
 .head-status-card h3 {font-size:12px;font-weight:550;color:#4f6940}
 .head-status-card p {font-size:11px;line-height:1.8;color:#718063;margin:9px 0;overflow-wrap:anywhere}
 .head-status-card summary {font-size:11px;cursor:pointer;color:#586d47;padding:8px 0}

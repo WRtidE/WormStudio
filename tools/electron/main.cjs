@@ -75,6 +75,13 @@ function initUpdates() {
   const fromSettings = event => event.sender === settingsWindow?.webContents && event.senderFrame.url === pathToFileURL(settingsPage).href;
   handle('settings:open', fromStudio, openSettings);
   handle('settings:badge', fromStudio, () => Boolean(updates.state().release));
+  handle('settings:single-worm-model', fromSettings, async selection => {
+    if(selection!==undefined && !['large','sam2.1-large-worm-v1'].includes(selection))throw Error('未知的单虫模型');
+    const args=[path.join(workspace,'src','sam2_models.py')];
+    if(selection!==undefined)args.push('--select',selection);
+    const {stdout}=await execFileAsync(python,args,{cwd:workspace,windowsHide:true});
+    return JSON.parse(stdout);
+  });
   handle('updates:state', fromSettings, () => updates.state());
   handle('updates:check', fromSettings, () => updates.check());
   handle('updates:auto', fromSettings, value => updates.setAuto(value));

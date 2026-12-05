@@ -26,6 +26,8 @@
     </section>
   </section>
   <section id="general" hidden><h2>通用</h2><div class="group"><div class="row"><span>工作目录</span><button id="workspace">在文件夹中打开</button></div>
+    <div class="row"><label for="worm-model">新任务的默认单虫模型</label><select id="worm-model" disabled><option value="large">SAM2 Hiera Large</option><option value="sam2.1-large-worm-v1">SAM 2.1 Large 线虫适配 v1</option></select></div>
+    <p id="worm-model-status" role="status"></p>
     <div id="gpu-row" hidden>
       <div class="row"><span>NVIDIA 显卡加速</span><button id="gpu" aria-describedby="gpu-status">检测 GPU</button></div>
       <p id="gpu-status" role="status" hidden></p>

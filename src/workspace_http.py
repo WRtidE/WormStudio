@@ -97,7 +97,9 @@ class WorkspaceHTTPServer(ThreadingHTTPServer):
 
     def submit_prediction(self, annotation, body):
         if self.prediction and not self.prediction.future.done():
-            return None
+            if self.prediction.token != annotation.token or body.get('replace_job') != self.prediction.key:
+                return None
+            self.prediction.future.cancel()
         key = secrets.token_urlsafe(18)
         future = self.predictions.submit(annotation.predict, body, token=annotation.token)
         self.prediction = Prediction(key, annotation.token, future)

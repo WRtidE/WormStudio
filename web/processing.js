@@ -42,7 +42,7 @@ function draw(data){
  const title=data.status==='complete'?'处理完成':data.status==='failed'?'处理遇到问题':data.status==='cancelled'?'处理已停止':row?`第 ${data.active+1} / ${data.stages.length} 步 · ${AnalysisPresentation.stage(row)}`:'正在准备处理';
  const dispatchError=AnalysisPresentation.awaitingDispatch(data)&&data.batch.dispatch_error;
  $('#dispatch-failure').hidden=!dispatchError;
- if(dispatchError)$('#dispatch-error').textContent=dispatchError;
+ if(dispatchError)$('#dispatch-error').textContent=AnalysisPresentation.error(dispatchError);
  text('#progress-title',dispatchError?'队列等待重试':prefix+title+(finished&&data.batch?.running?'，正在更新队列':''));
  const scope=items.length<2?'总':current?.chamber_id!=null?'本槽':'本项';
  text('#percent-label',scope+'进度');text('#elapsed-label',scope+'耗时');
@@ -63,10 +63,14 @@ function draw(data){
  text('#stage-elapsed',row ? `本步耗时 ${duration(row.seconds)}` : '');
  $('#task-bar').classList.toggle('indeterminate',!finished&&!row?.total);$('#task-bar i').style.width=finished?(data.status==='complete'?'100%':`${(row?.fraction||0)*100}%`):`${(row?.fraction||0)*100}%`;
  if(finished||row?.total)$('#task-bar').setAttribute('aria-valuenow',String(finished&&data.status==='complete'?100:Math.round((row?.fraction||0)*100)));else $('#task-bar').removeAttribute('aria-valuenow');
- text('#elapsed',duration(data.elapsed_seconds));text('#total-frames',data.frames||'—');text('#total-worms',data.worm_count||'—');text('#device',data.device||'—');text('#sample',data.sample||'—');text('#output-path',data.output_dir||'正在准备输出目录');
+ text('#elapsed',duration(data.elapsed_seconds));text('#total-frames',data.frames||'—');text('#total-worms',data.worm_count||'—');text('#device',data.device||'—');text('#sample',data.sample||'—');text('#output-path',data.output_dir||(finished?'本次任务未建立输出目录':'正在准备输出目录'));
  $('#error-card').hidden=!data.error;text('#error-text',AnalysisPresentation.error(data.error));
  text('#run-notice',data.notice||'');$('#run-notice').hidden=!data.notice||!!data.history_reopened;
  const done=sessionFinished(data);
+ $('#error-retry').disabled=!done||!data.can_retry;
+ $('#error-retry').title=data.can_retry?'从已保存的任务配置继续':'尚无可恢复的任务配置';
+ $('#error-review').disabled=!done||!data.can_reannotate;
+ $('#error-new').disabled=!done||!!data.read_only;
  $('#result-card').hidden=!done||!(data.status==='complete'||items.some(item=>item.status==='complete'));
  $('#finish-session').hidden=!done;
  $('#new-video').hidden=!done||!!data.read_only;
@@ -104,6 +108,16 @@ $('#retry-dispatch').onclick=async event=>{
  }catch(error){$('#dispatch-error').textContent=error.message;}
  finally{button.disabled=false;}
 };
+$('#error-retry').onclick=async event=>{
+ const button=event.currentTarget;button.disabled=true;
+ try{
+  const response=await fetch('/api/resume-run',{method:'POST',headers:{'Content-Type':'application/json','X-Annotation-Token':latest.token},body:JSON.stringify({sample:latest.sample})});
+  const result=await response.json();if(!response.ok)throw Error(result.error);
+  stopped=false;await poll();
+ }catch(error){text('#error-text',AnalysisPresentation.error(error.message));button.disabled=false;}
+};
+$('#error-review').onclick=()=>$('#review-video').click();
+$('#error-new').onclick=()=>$('#new-video').click();
 $('#new-video').onclick=()=>{ window.location.href='/select-video' };
  $('#review-video').onclick=()=>{ window.location.href='/review' };
 

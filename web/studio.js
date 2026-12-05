@@ -29,6 +29,7 @@
     if(!['phenotype','channel'].includes(next))return;
     const previousExample=examples[mode];
     const paired=next!==mode && previousExample && selectedId===previousExample ? examples[next] : null;
+    if(mode!==next && $('#status-text').classList.contains('session-error'))status('');
     mode=next;document.body.dataset.mode=next;
     const counting=next==='channel';
     for(const button of $$('.task-modes button'))button.setAttribute('aria-pressed',String(button.dataset.mode===next));
@@ -311,6 +312,7 @@
     return `${String(minutes).padStart(2, '0')}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`;
   }
   function status(message, error = false) {
+    $('#status-text').classList.remove('session-error');
     $('#status-text').textContent = message;
     $('#status-text').style.color = error ? '#b17051' : '';
     if (error && mode==='channel') { $('#count-message').textContent=message; $('#count-message').hidden=false; }
@@ -367,16 +369,16 @@
     $('#path-import').disabled = !canStart();
     $$('#path-form input, #path-form button[type="submit"]').forEach(el => el.disabled = busy);
     $('#current-analysis').hidden = !analysisId;
-    const isAnnotation = progress?.status === 'preparing' && !progress?.batch?.running && analysisId;
+    const isAnnotation = progress?.annotation_active && !progress?.batch?.running && analysisId;
     $('[data-view="annotation"]').disabled = !connected || !isAnnotation;
-    $('[data-view="progress"]').disabled = !connected || (!analysisId && !AnalysisPresentation.awaitingDispatch(progress)) || isAnnotation;
+    $('[data-view="progress"]').disabled = view!=='progress' && (!connected || (!analysisId && !AnalysisPresentation.awaitingDispatch(progress)) || isAnnotation);
     $('[data-view="results"]').disabled = !connected || (progress?.status !== 'complete' && !ResultNavigation.group(progress).length && !historyGroup && !savedView);
     $('[data-view="evaluation"]').disabled = localFile;
     $('#eval-return').textContent = AnalysisPresentation.sessionView(progress)==='results' ? '返回分析结果' : analysisId ? '返回当前分析' : '返回文件预览';
     renderLinkedRuns();
     renderBatch();
     renderResultNavigation();
-    $('#session-badge').textContent = localFile ? '文件预览模式' : progress?.batch?.running ? '批处理中' : {ready:'本地工作区',preparing:'正在标注',running:'分析进行中',complete:'分析已完成',failed:'需要检查',cancelled:'已中断'}[progress?.status] || '连接中';
+    $('#session-badge').textContent = localFile ? '文件预览模式' : progress?.batch?.running ? '批处理中' : {ready:'本地工作区',preparing:progress?.annotation_active?'正在标注':'正在准备任务',running:'分析进行中',complete:'分析已完成',failed:'需要检查',cancelled:'已中断'}[progress?.status] || '连接中';
   }
   async function batchAction(action,id,group) {
     try {
@@ -474,6 +476,8 @@
   }
   function showView(next) {
     if (localFile && next !== 'preview') return;
+    if(view!==next && $('#status-text').classList.contains('session-error'))status('');
+    if(next==='progress')$('[data-view="progress"]').disabled=false;
     historyRequest++;
     if(next!=='results' && savedView){savedView=null;renderActions();}
     $('#history-context').hidden=!(next==='results' && savedView);
@@ -842,6 +846,7 @@
       appliedPoll=request;
       if (data.unchanged) return;
       const previousStatus = progress?.status;
+      if($('#status-text').classList.contains('session-error') && (previousStatus!==data.status || progress.sample!==data.sample))status('');
       const batchEnded=!!progress?.batch?.running && !data.batch?.running;
       if (!connected && view === 'progress') status('');
       progress = data; connected = true;
@@ -878,11 +883,12 @@
         if (data.status === 'ready' && !data.batch?.running && view === 'annotation') { showView('preview'); preview(selected()); status('标注已加入队列，可继续标定下一个视频'); }
         if ((data.status === 'running'||data.batch?.running) && view === 'annotation') showView('progress');
         if (data.status === 'failed' || data.status === 'cancelled') {
-          status(data.error || '处理已停止，请查看处理进度。', true);
           if (view === 'annotation') showView('progress');
+          if(view==='progress'){status(AnalysisPresentation.error(data.error) || '处理已停止，请查看处理进度。', true);$('#status-text').classList.add('session-error');}
         } else if (data.status === 'complete' && !data.batch?.running && view !== 'progress') status('分析完成 · 可查看逐帧指标并导出结果');
       }
-      if (data.status === 'preparing' && !data.batch?.running) status('正在标注 · 草稿自动保存到本机');
+      if (data.status === 'preparing' && !data.batch?.running && ['annotation','progress'].includes(view))
+        status(data.annotation_active && view==='annotation'?'正在标注 · 草稿自动保存到本机':data.detail||'正在准备任务');
       if (data.status === 'running' && view !== 'progress') status(`正在处理 ${data.video_name}`);
       if(AnalysisPresentation.awaitingDispatch(data))status(data.batch.dispatch_error,true);
       renderActions();

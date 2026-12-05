@@ -43,6 +43,58 @@ class ResultSessionTests(unittest.TestCase):
         if token: req.add_header('X-Annotation-Token', self.progress.token)
         return urllib.request.urlopen(req)
 
+    def test_recovery_actions_reflect_saved_config_and_session_mode(self):
+        task = dict(sample='recovery', video=str(self.video))
+        self.progress.config = task
+        self.progress.data.update(status='failed',sample='recovery')
+        self.assertFalse(self.progress.snapshot()['can_retry'])
+        base=self.root/'outputs'/'recovery'
+        base.mkdir(parents=True)
+        (base/'pipeline-config.json').write_text(json.dumps(task))
+        self.assertTrue(self.progress.snapshot()['can_retry'])
+        self.progress.data['read_only']=True
+        self.assertFalse(self.progress.snapshot()['can_retry'])
+        self.progress.data['status']='preparing'
+        idle=self.progress.progress_response(None,[])
+        self.assertFalse(idle['annotation_active'])
+        self.progress.server.annotation=manual.Annotation.from_video(self.video,root=self.root)
+        active=self.progress.progress_response(idle['revision'],[])
+        self.assertTrue(active['annotation_active'])
+        self.progress.server.annotation.done.set()
+        self.assertFalse(self.progress.progress_response(active['revision'],[])['annotation_active'])
+
+    def test_batch_head_review_is_atomic_and_queues_one_derivation(self):
+        sample = 'batch-head'
+        base = self.root/'outputs'/sample
+        folder = base/'phenotypes-centerlines-body-sequence'
+        folder.mkdir(parents=True)
+        config = dict(sample=sample, video=str(self.video), centerline_method='body_sequence',
+                      crop_xyxy=[0,0,100,80], head_annotations={'1':[dict(id='old', frame=0, point=[2,3])]})
+        config_file = base/'pipeline-config.json'
+        config_file.write_text(json.dumps(config))
+        rows = [dict(worm_id=1,frame=f,centerline_valid=True,mask_valid=True,identity_valid=True) for f in range(3)]
+        rows[2]['endpoint_a_inferred'] = True
+        (folder/'per_frame_metrics.json').write_text(json.dumps(rows))
+        np.savez(folder/'centerlines.npz', w1_f0=[[1,2],[3,4]], w1_f1=[[5,6],[7,8]])
+        self.progress.config=config
+        self.progress.data.update(status='complete',sample=sample)
+        body=dict(sample=sample,worm_id=1,add=[dict(frame=0,endpoint=1),dict(frame=1,endpoint=0)],remove_ids=['old'])
+        route='/api/apply-head-reviews'
+        with patch('workspace_sessions.derive_geometry_run',side_effect=lambda root,s,c:dict(c,sample='derived')) as derive:
+            for invalid in [dict(remove_ids=['absent']),dict(add=body['add']+[dict(frame=2,endpoint=0)]),
+                            dict(add=[dict(frame=0,endpoint=True)]),dict(add=[dict(frame=100,endpoint=1)]),dict(sample='stale')]:
+                with self.assertRaises(urllib.error.HTTPError):
+                    self.post(route,dict(body,**invalid))
+            derive.assert_not_called()
+            with self.assertRaises(urllib.error.HTTPError) as denied:self.post(route,body,token=False)
+            self.assertEqual(denied.exception.code,403)
+            with self.post(route,body) as response:self.assertTrue(json.load(response)['ok'])
+            derive.assert_called_once()
+            anchors=self.progress.next_settings['head_annotations']['1']
+            self.assertEqual([(a['frame'],a['point']) for a in anchors],[(0,[3,4]),(1,[5,6])])
+            self.assertEqual(json.loads(config_file.read_text()),config)
+            self.assertFalse(self.progress.snapshot()['annotation_active'])
+
     def test_video_range_head_and_artifact_allowlist(self):
         self.progress.artifacts['video'] = self.video
         req = urllib.request.Request(self.url+'/artifact?key=video&inline=1', headers={'Range':'bytes=10-39'})

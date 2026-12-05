@@ -63,7 +63,51 @@ window.StudioResults = (() => {
       track.append(span);
     }
   }
-  let reviewTasks = [];
+  let reviewTasks = [], requestedFrame = null;
+  function updateReviewAction(){
+    const selected=renderPhenotypes.selected();
+    const report=latest?.phenotypes, subject=report?.worms.find(w=>w.worm_id===selected);
+    const tasks=(timeline?.review_plan || report?.review_plan)?.intervals.filter(t=>t.worm_id===selected) || [];
+    const missing=subject && !subject.head?.manual_available && subject.metrics.some(m=>m.key.startsWith('head_cycle_') && m.value==null);
+    const bar=el('review-action-bar');
+    bar.hidden=!tasks.length && !missing;
+    if(bar.hidden)return;
+    const clear=tasks.filter(t=>t.action==='confirm_head');
+    const first=clear[0] || tasks[0];
+    const editable=!latest.read_only && !latest.summaryOnly;
+    text('review-action-text',clear.length && editable
+      ?`有 ${clear.length} 个片段推荐确认头端。可暂存各帧的选择，再一并重算正式摆头指标。`
+      : tasks.length?`有 ${tasks.length} 个片段需要复核，可从推荐帧查看画面和证据。`
+      :'头端尚未人工确认，正式摆头指标缺失。请查看清晰帧核对头端。');
+    el('review-action-go').onclick=async()=>{
+      const sample=latest.sample;
+      if(latest.summaryOnly){
+        try{await window.StudioWorkspace.openSavedResult(sample);}
+        catch(error){text('review-action-text',error.message);return;}
+      }
+      if(latest.sample===sample)openFrame(selected,first?.target ?? null,true);
+    };
+  }
+  function openFrame(id,frame,review=false){
+    requestedFrame={sample:latest.sample,id,frame,review};
+    el('result-video-details').open=true;
+    if(fullDetails && timeline)visitRequestedFrame();
+    el('result-video-details').scrollIntoView({block:'start'});
+  }
+  function visitRequestedFrame(){
+    if(!requestedFrame || requestedFrame.sample!==latest.sample)return;
+    const {id,frame,review}=requestedFrame;requestedFrame=null;
+    if(worm!==id){el('result-worm').value=id;el('result-worm').onchange({target:el('result-worm')});}
+    if(review){
+      el('result-review').open=true;
+      el('head-correction').open=!el('head-correction').hidden;
+      const task=reviewTasks.findIndex(t=>t.target===frame);
+      if(task>=0){el('result-review-picker').value=task;updateReviewSelection();}
+    }
+    const target=frame ?? timeline.frames.findIndex(rows=>rows.some(r=>r.worm_id===id && r.head_review_allowed));
+    seek(Math.max(0,target));
+  }
+
   function renderReviewPlan(filter) {
     const plan=timeline.review_plan;
     const section=el('result-review-plan'),picker=el('result-review-picker');
@@ -89,7 +133,7 @@ window.StudioResults = (() => {
       el('result-review-'+side).disabled=!task||task[side]==null;
     }
     text('result-review-action',!task?'当前筛选没有待复核区间。':task.action==='confirm_head'
-      ?`推荐第 ${task.target} 帧：确认一个头端后，程序会另存并重算当前可靠片段。`
+      ?`推荐第 ${task.target} 帧：确认头端后可继续复核其他帧，再一起应用修正。`
       :task.action==='inspect_anchors'?'请核对下方头部锚点并撤销错误标注；不会自动选择相信哪次标注。'
       :task.kind==='head_geometry'?'请对照前后帧检查头颈轮廓和中线。这段的摆角和摆幅暂缺。'
       :'此区间暂不能直接确认头端，可对照前后清晰帧检查原因。');
@@ -102,7 +146,7 @@ window.StudioResults = (() => {
     seek(frame,true);
   }
   el('result-review').ontoggle=()=>{
-    if(el('result-review').open && timeline){
+    if(el('result-review').open && timeline && document.activeElement===el('result-review').querySelector('summary')){
       visitReviewTask();
       el('result-video-details').scrollIntoView({block:'start'});
     }
@@ -260,31 +304,60 @@ window.StudioResults = (() => {
   };
   el('result-original').onchange=()=>{if(!latest||!timeline)return;const artifact=latest.artifacts.find(a=>a.key===(el('result-original').checked?'source-video':'video'));if(!artifact){el('result-original').checked=false;return;}video.pause();pending=position;window.ResultPlayer.source();video.src=artifactUrl(latest,artifact.key,true);video.load();draw(position,true);};
   function updateHeadButtons(row=rowAt(position)){
-    const disabled=latest?.read_only || submittingHead || !row?.head_review_allowed || video.seeking || el('result-original').checked;
+    const disabled=latest?.read_only || latest?.summaryOnly || submittingHead || !row?.head_review_allowed || video.readyState<2 || video.seeking || el('result-original').checked;
     el('head-a').disabled=el('head-b').disabled=disabled;
   }
-  for(const [id,endpoint] of [['head-a',0],['head-b',1]]) el(id).onclick=async()=>{
-    if(el(id).disabled || video.seeking)return;
-    video.pause();
-    const anchor={sample:timeline.sample,worm_id:worm,frame:position,endpoint};
-    submittingHead=true;
-    updateHeadButtons();
-    try{
-      const progress=await fetch('/api/progress',{cache:'no-store'});
-      if(!progress.ok)throw Error('无法读取复核会话，请重试。');
-      const {token}=await progress.json();
-      const response=await fetch('/api/confirm-head',{method:'POST',
-        headers:{'Content-Type':'application/json','X-Annotation-Token':token},body:JSON.stringify(anchor)});
-      const result=await response.json();
-      if(!response.ok)throw Error(result.error);
-      await window.StudioWorkspace.refreshSession(result);
-    }catch(error){
-      if(timeline?.sample===anchor.sample)text('head-review-message',error.message);
-    }finally{
-      submittingHead=false;
-      updateHeadButtons();
+  const stagedReviews = new Map();
+  const reviewKey = () => JSON.stringify([latest?.sample, worm]);
+  function stageReview(key, entry){
+    if(submittingHead || latest.read_only || latest.summaryOnly || timeline?.sample!==latest.sample)return;
+    const scope=reviewKey();
+    if(!stagedReviews.has(scope))stagedReviews.set(scope,new Map());
+    stagedReviews.get(scope).set(key,entry);
+    renderStaged();
+  }
+  function renderStaged(){
+    const scope=reviewKey(), entries=stagedReviews.get(scope);
+    const list=el('head-staged-list');list.replaceChildren();
+    el('head-staged').hidden=!entries?.size;
+    if(!entries?.size)return;
+    for(const [key,item] of entries){
+      const li=document.createElement('li'),cancel=document.createElement('button');
+      li.textContent=item.id?`撤销第 ${item.frame} 帧的锚点 `:`第 ${item.frame} 帧 · 选择 ${item.endpoint?'B':'A'} 端为头 `;
+      cancel.textContent='取消';cancel.className='small-button';cancel.disabled=submittingHead;
+      cancel.onclick=()=>{entries.delete(key);if(!entries.size)stagedReviews.delete(scope);renderStaged();};
+      li.append(cancel);list.append(li);
     }
+    el('head-apply').textContent=`应用全部头尾修正并重算（${entries.size} 项）`;
+    el('head-apply').disabled=el('head-clear').disabled=submittingHead;
+  }
+  el('head-clear').onclick=()=>{stagedReviews.delete(reviewKey());renderStaged();};
+  for(const [id,endpoint] of [['head-a',0],['head-b',1]]) el(id).onclick=()=>{
+    if(el(id).disabled || video.seeking)return;
+    video.pause();stageReview('frame:'+position,{frame:position,endpoint});
   };
+  el('head-apply').onclick=async()=>{
+    const scope=reviewKey(),entries=stagedReviews.get(scope);
+    if(!entries?.size || submittingHead)return;
+    const body={sample:latest.sample,worm_id:worm,add:[],remove_ids:[]};
+    for(const item of entries.values()){
+      if(item.id)body.remove_ids.push(item.id);else body.add.push(item);
+    }
+    submittingHead=true;renderStaged();updateHeadButtons();
+    try{
+      const response=await fetch('/api/apply-head-reviews',{method:'POST',
+        headers:{'Content-Type':'application/json','X-Annotation-Token':latest.token},body:JSON.stringify(body)});
+      const result=await response.json();if(!response.ok)throw Error(result.error);
+      stagedReviews.delete(scope);await window.StudioWorkspace.refreshSession(result);
+    }catch(error){text('head-review-message',error.message);}
+    finally{submittingHead=false;renderStaged();updateHeadButtons();}
+  };
+  function remindReviews(){
+    if(stagedReviews.has(reviewKey()) && !submittingHead)window.alert('当前线虫还有待应用的头尾修正。返回这个结果后可继续；关闭工作台会丢失暂存项。');
+  }
+  window.addEventListener('beforeunload',event=>{
+    if(stagedReviews.size){event.preventDefault();event.returnValue='';}
+  });
   el('head-first').onclick=()=>{el('result-video-details').open=true;el('result-video-details').scrollIntoView({block:'start',behavior:'smooth'});el('result-original').checked=false;el('result-original').dispatchEvent(new Event('change'));seek(0,true);el('head-correction').open=true;};
   el('head-auto').onclick=async()=>{
     el('head-auto').disabled=true;text('head-auto-message','正在另存结果并计算候选…');
@@ -299,10 +372,7 @@ window.StudioResults = (() => {
       const row=document.createElement('div'),jump=document.createElement('button'),remove=document.createElement('button'),note=document.createElement('p');
       jump.className=remove.className='small-button';jump.textContent=`第 ${anchor.frame} 帧`;jump.onclick=()=>seek(anchor.frame);
       note.textContent=`${anchor.id} · ${anchor.source||'旧版人工点'} · ${anchor.confirmed_at||'历史记录未提供时间'}`;
-      remove.textContent='撤销此锚点';remove.onclick=async()=>{remove.disabled=true;try{
-        const state=await(await fetch('/api/progress')).json();const response=await fetch('/api/remove-head',{method:'POST',headers:{'Content-Type':'application/json','X-Annotation-Token':state.token},body:JSON.stringify({sample:latest.sample,worm_id:worm,anchor_id:anchor.id})});
-        const result=await response.json();if(!response.ok)throw Error(result.error);await window.StudioWorkspace.refreshSession(result);
-      }catch(e){text('head-review-message',e.message);remove.disabled=false;}};
+      remove.textContent='撤销此锚点';remove.onclick=()=>stageReview('remove:'+anchor.id,{id:anchor.id,frame:anchor.frame});
       row.append(jump,remove,note);target.append(row);
     }
   }
@@ -405,7 +475,7 @@ window.StudioResults = (() => {
   el('result-next').onclick = () => seek(position + 1);
   el('result-prev-issue').onclick = () => { const range = ranges.filter(range => range.start < position).at(-1); if (range) seek(range.start); };
   el('result-next-issue').onclick = () => { const range = ranges.find(range => range.start > position); if (range) seek(range.start); };
-  el('result-worm').onchange = event => { worm = Number(event.target.value); renderPhenotypes.select(worm); issueRanges(); draw(position, true); };
+  el('result-worm').onchange = event => { if(worm!==Number(event.target.value))remindReviews(); worm = Number(event.target.value); renderPhenotypes.select(worm); renderStaged(); updateReviewAction(); issueRanges(); draw(position, true); };
   el('result-issue-filter').onchange = () => { if (timeline) { issueRanges(); draw(position, true); } };
 
   let detailsStarted=false, fullDetails=false;
@@ -432,7 +502,8 @@ window.StudioResults = (() => {
     const version = ++revision; controller?.abort(); controller = new AbortController();
     const activeController = controller;
     timeline = null; pending = null; position = 0; ranges = [];headAnchors={};
-    updateHeadButtons();
+    el('head-anchor-list').replaceChildren();
+    renderStaged();updateHeadButtons();
     showEvents(null);
     stopIdentity();identityReport={edges:[]};identityEdge=null;el('identity-open').disabled=true;el('identity-open').hidden=true;
     el('result-original').checked=false;
@@ -446,10 +517,11 @@ window.StudioResults = (() => {
       : '此视频含旧版指标条。请将原视频放回原位置，再打开此任务生成副本。');
     window.ResultPlayer.reset();
     renderPhenotypes(data.phenotypes && {...data.phenotypes,sample:data.sample,video_path:data.video_path,video_name:data.video_name||data.phenotypes.video_name},data.sample);
+    updateReviewAction();
     el('result-summary').disabled=!data.phenotypes?.worms?.length;
     text('head-review-message','');el('result-frame-error').hidden=true;el('result-frame-number').removeAttribute('aria-invalid');
     el('result-review').open=false;el('result-review').hidden=true;reviewTasks=[];
-    el('head-correction').open=false;el('head-correction').hidden=!!data.read_only;
+    el('head-correction').open=false;el('head-correction').hidden=!!data.read_only || !!data.summaryOnly;
     video.pause(); video.removeAttribute('src'); video.load();
     controls.forEach(id => el(id).disabled = true);
     ['studio-metric-cards','studio-extra-metrics','studio-extra-artifacts','result-dimensions','result-quality-track','result-worm','studio-artifacts'].forEach(id => el(id).replaceChildren());
@@ -498,7 +570,7 @@ window.StudioResults = (() => {
       if (version !== revision) return;
       if (result.sample !== data.sample || !result.worm_ids?.length || result.frames?.length !== result.frame_count) throw Error('结果会话或逐帧记录不完整，请重新读取。');
       timeline = result; worm = result.worm_ids.includes(renderPhenotypes.selected()) ? renderPhenotypes.selected() : result.worm_ids[0];
-      renderPhenotypes.setTimeline(result);
+      renderPhenotypes.setTimeline(result);updateReviewAction();
       if(!fullDetails){el("results-load-state").hidden=true;timeline=null;return;}
       el('head-auto').hidden=!!data.read_only||result.head_detection_mode==='taper_seed';el('head-auto').disabled=false;text('head-auto-message','');
       window.ResultPlayer.configure(result,sync);
@@ -520,7 +592,7 @@ window.StudioResults = (() => {
       controls.forEach(id => el(id).disabled = false);
       el('result-frame').max = el('result-frame-number').max = result.frame_count - 1;
       el('result-issue-filter').value = 'all';
-      issueRanges(); draw(0, true); el('results-load-state').hidden = true;
+      renderStaged(); issueRanges(); draw(0, true);visitRequestedFrame(); el('results-load-state').hidden = true;
     } catch (error) {
       if (version !== revision) return;
       text('result-identity-title', '质量记录未加载');
@@ -533,6 +605,8 @@ window.StudioResults = (() => {
     if(clip && !data.artifacts?.some(item=>item.key==='video')){
       data={...data,chamberJob:clip.job,artifacts:[...(data.artifacts||[]),{key:'video',label:'单槽标注视频',filename:clip.filename}]};
     }
+    if(visible && latest && latest.sample!==data.sample)remindReviews();
+    if(latest?.sample!==data.sample)requestedFrame=null;
     latest = data;
     if (data.status !== 'complete') {
       if (key) { key = ''; revision++; controller?.abort(); timeline = null; updateHeadButtons(); showEvents(null); video.pause(); }
@@ -554,5 +628,5 @@ window.StudioResults = (() => {
     });
   }
   el('results-retry').onclick = () => { if (latest?.status === 'complete') load(latest); };
-  return {update, setVisible(value) { visible = value; window.ResultPlayer.setVisible(value && el('result-video-details').open); if (!value) video.pause(); else if (latest) update(latest); }};
+  return {update, openFrame, updateReviewAction, setVisible(value) { if(visible && !value)remindReviews(); visible = value; window.ResultPlayer.setVisible(value && el('result-video-details').open); if (!value) video.pause(); else if (latest) update(latest); }};
 })();

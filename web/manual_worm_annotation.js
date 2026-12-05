@@ -438,7 +438,8 @@ function refresh(){
  $('#objective-ratio').textContent=objective&&calibration?.method==='objective'
   ? Number(Number($('#scale').value).toPrecision(7))+' μm/px' : '';
  if(!state)return;
- $('#tracking-contrast').disabled=busy||saved||!!state.mask_correction;
+ $('#tracking-contrast').disabled=(busy&&!predictionRequest)||saved||!!state.mask_correction;
+ syncEnhancedPreview();
  if(!busy&&!saved)draftSaver?.mark();
  $('#chamber-number-field').hidden=!state.chamber_mode;chamberNumber.disabled=busy||saved;
  if(document.activeElement!==chamberNumber)chamberNumber.value=selected;
@@ -589,33 +590,47 @@ function fit(){
 }
 function point(e){return AnnotationCoordinates.point(e.clientX,e.clientY,canvas.getBoundingClientRect(),W,H)}
 function inside(p){if(state?.chamber_mode&&!roi)return false;return !roi||(p[0]>=roi[0]&&p[0]<roi[2]&&p[1]>=roi[1]&&p[1]<roi[3])}
-async function predict(){
- const o=active();if(busy||saved||!o)return;if(!o.points.some(p=>p.label===1)&&!o.box){say('先在虫体上点一个点，或框住整条虫。');return}
- setBusy(true);say(o.token?`正在修正线虫 ${selected} 的轮廓…`:`正在分割线虫 ${selected}，首次点选需要加载模型…`,'working');
- const token=state.token, signal=keyListeners.signal;
- try{
-  const {job}=await annotationPost('/api/prediction',{
-   worm_id:selected,roi,sam2_input_contrast:$('#tracking-contrast').value,points:o.points,box:o.box,prediction_token:o.token,previous_candidate:o.candidate
-  });
-  const url='/api/prediction?job='+encodeURIComponent(job);
-  while(!signal.aborted){
-   const response=await fetch(url,{headers:{'X-Annotation-Token':token},cache:'no-store',signal});
-   const data=await response.json();
-   if(!response.ok)throw Error(data.error||`HTTP ${response.status}`);
-   if(response.status===202){
-    await new Promise(resolve=>setTimeout(resolve,250));
-    continue;
-   }
-   const mask=await decode(data.mask);
-   if(signal.aborted||state.token!==token||o!==active()||saved)return;
-   Object.assign(o,{mask,area:data.area_px,token:data.prediction_token,candidate:data.candidate,
-    candidates:data.candidates,headPoint:null,confirmed:false});
-   say(data.refined?'已在上一轮轮廓基础上修正。检查完整虫体后，确认这条虫。':'已生成虫体轮廓。可追加点、切换候选或手工修正。');
-   break;
-  }
+let predictionRequest=null, predictionRevision=0;
+async function predictionResult(job,token,signal){
+ const url='/api/prediction?job='+encodeURIComponent(job);
+ while(!signal.aborted){
+  const response=await fetch(url,{headers:{'X-Annotation-Token':token},cache:'no-store',signal});
+  const data=await response.json();
+  if(!response.ok)throw Error(data.error||`HTTP ${response.status}`);
+  if(response.status!==202)return {...data,mask:await decode(data.mask)};
+  await new Promise(resolve=>setTimeout(resolve,250));
  }
- catch(e){if(!signal.aborted)say(`分割失败：${e.message}。可以撤销此次点选后重试。`,'error')}
- finally{setBusy(false);draw()}
+}
+async function predict(){
+ const o=active();
+ if(saved||!o)return;
+ if(predictionRequest){predictionRevision++;predictionRequest.abort();return;}
+ if(busy)return;
+ if(!o.points.some(p=>p.label===1)&&!o.box){say('先在虫体上点一个点，或框住整条虫。');return;}
+ const token=state.token;
+ let job=null;
+ try{
+  do{
+   const revision=predictionRevision;
+   predictionRequest=new AbortController();
+   const signal=AbortSignal.any([keyListeners.signal,predictionRequest.signal]);
+   setBusy(true);say(o.token?`正在修正线虫 ${selected} 的轮廓…`:`正在分割线虫 ${selected}，首次点选需要加载模型…`,'working');
+   try{
+    // Wait for the job ID so the next choice can supersede exactly this request.
+    ({job}=await annotationPost('/api/prediction',{replace_job:job,worm_id:selected,roi,
+     sam2_input_contrast:$('#tracking-contrast').value,points:o.points,box:o.box,
+     prediction_token:o.token,previous_candidate:o.candidate}));
+    const data=await predictionResult(job,token,signal);
+    if(!signal.aborted && state.token===token && active()===o && !saved){
+     Object.assign(o,{mask:data.mask,area:data.area_px,token:data.prediction_token,candidate:data.candidate,
+      candidates:data.candidates,headPoint:null,confirmed:false});
+     say(data.refined?'已在上一轮轮廓基础上修正。检查完整虫体后，确认这条虫。':'已生成虫体轮廓。可追加点、切换候选或手工修正。');
+    }
+   }catch(error){if(!signal.aborted)throw error;}
+   if(revision===predictionRevision)break;
+  }while(!keyListeners.signal.aborted && state.token===token && o===active() && !saved);
+ }catch(error){say(`分割失败：${error.message}。可以撤销此次点选后重试。`,'error');}
+ finally{predictionRequest=null;setBusy(false);draw();}
 }
 function stroke(a,b){const c=editMask(active().mask);c.save();if(roi){c.beginPath();c.rect(roi[0],roi[1],roi[2]-roi[0],roi[3]-roi[1]);c.clip()}c.globalCompositeOperation=mode==='erase'?'destination-out':'source-over';c.lineWidth=+$('#brush').value;c.lineCap='round';c.lineJoin='round';c.strokeStyle='white';c.fillStyle='white';c.beginPath();c.moveTo(...a);c.lineTo(...b);c.stroke();c.beginPath();c.arc(b[0],b[1],c.lineWidth/2,0,Math.PI*2);c.fill();c.restore();draw()}
 canvas.onpointerdown=e=>{
@@ -830,7 +845,36 @@ window.addEventListener('beforeunload',event=>{
  if(window.AnnotationDraft.dirty()){event.preventDefault();event.returnValue='';}
 });
 document.addEventListener('visibilitychange',()=>{if(document.hidden&&!busy)void saveDraft().catch(()=>{});});
-$('#tracking-contrast').onchange=()=>{draftSaver?.mark();say('已更改跟踪画面。使用“重新预测”可按新设置生成轮廓。')};
+let enhancedKey='', enhancedRequest=null;
+function syncEnhancedPreview(){
+ const mode=$('#tracking-contrast').value, supported=['static_background','clahe'].includes(mode);
+ $('#enhance-option').hidden=!supported;
+ if(!supported)$('#enhance-preview').checked=false;
+ const layer=$('#enhanced-input'), show=supported && $('#enhance-preview').checked && (!state.chamber_mode||roi);
+ const key=show?JSON.stringify([state.token,mode,roi]):'';
+ if(enhancedKey===key)return;
+ enhancedKey=key;enhancedRequest?.abort();layer.hidden=true;
+ if(!show)return;
+ const controller=enhancedRequest=new AbortController(), rect=roi||[0,0,W,H];
+ (async()=>{
+  const response=await fetch('/api/enhanced-preview',{method:'POST',signal:controller.signal,
+   headers:{'Content-Type':'application/json','X-Annotation-Token':state.token},body:JSON.stringify({mode,roi:rect})});
+  if(!response.ok)throw Error((await response.json()).error);
+  const image=await createImageBitmap(await response.blob());
+  try{
+   if(controller.signal.aborted)return;
+   layer.width=W;layer.height=H;layer.getContext('2d').drawImage(image,rect[0],rect[1]);layer.hidden=false;
+  }finally{image.close();}
+ })().catch(e=>{if(!controller.signal.aborted){$('#enhance-preview').checked=false;enhancedKey='';say(e.message,'error');}});
+}
+$('#enhance-preview').onchange=syncEnhancedPreview;
+$('#tracking-contrast').onchange=()=>{
+ draftSaver?.mark();syncEnhancedPreview();
+ const o=active();
+ if(o && (o.box || o.points.some(p=>p.label===1))){
+  o.token=null;o.confirmed=false;void predict();
+ }
+};
 $('#save-draft').onclick=()=>{draftSaver?.mark();saveDraft().then(()=>say('草稿已保存到本机。')).catch(e=>say(e.message,'error'));};
 const anchorSlider=$('#anchor-slider'),anchorPreview=$('#anchor-preview');
 let previewTarget=null,readingPreview=false;

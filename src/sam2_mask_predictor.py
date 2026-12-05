@@ -10,6 +10,34 @@ from image_io import png
 from sam2_models import WORM21, checkpoint_path, input_contrast, model_spec
 
 
+def input_roi(image, roi):
+    height, width = image.shape[:2]
+    if roi is None:
+        return [0, 0, width, height]
+    if not isinstance(roi, list) or len(roi) != 4 or any(type(v) is not int for v in roi):
+        raise ValueError('分析区域必须是 [左,上,右,下] 四个整数')
+    x, y, right, bottom = roi
+    if not (0 <= x < right <= width and 0 <= y < bottom <= height):
+        raise ValueError('分析区域超出标注画面')
+    return roi
+
+
+def annotation_input(image, roi, contrast, video, origin):
+    from sam2_frames import sam2_input_transform
+    x, y, right, bottom = roi
+    region = image[y:bottom, x:right]
+    if contrast == 'static_background':
+        ox, oy = origin
+        cap = cv2.VideoCapture(video)
+        try:
+            transform = sam2_input_transform(contrast, cap, [ox+x, oy+y, ox+right, oy+bottom])
+        finally:
+            cap.release()
+    else:
+        transform = sam2_input_transform(contrast)
+    return transform(region)
+
+
 class MaskPredictor:
     def __init__(self, image, model_size, video=None, origin=(0, 0)):
         self.image = image
@@ -23,11 +51,8 @@ class MaskPredictor:
     def predict(self, body):
         """Predict first-frame mask candidates from points or a box."""
         h, w = self.image.shape[:2]
-        roi = body.get('roi') or [0, 0, w, h]
-        if not isinstance(roi, list) or len(roi) != 4 or any(type(v) is not int for v in roi):
-            raise ValueError('分析区域必须是 [左,上,右,下] 四个整数')
+        roi = input_roi(self.image, body.get('roi'))
         x0, y0, x1, y1 = roi
-        if not (0 <= x0 < x1 <= w and 0 <= y0 < y1 <= h): raise ValueError('分析区域超出标注画面')
         points = body.get('points') or []
         if not isinstance(points, list) or len(points) > 100:
             raise ValueError('SAM2 点位格式错误或数量过多')
@@ -70,18 +95,7 @@ class MaskPredictor:
         contrast = input_contrast(body.get('sam2_input_contrast', 'none'))
         view = (tuple(roi), contrast)
         if self.predictor_view != view:
-            from sam2_frames import sam2_input_transform
-            image = self.image[y0:y1, x0:x1]
-            if contrast == 'static_background':
-                ox, oy = self.origin
-                cap = cv2.VideoCapture(self.video)
-                try:
-                    transform = sam2_input_transform(contrast, cap, [ox+x0, oy+y0, ox+x1, oy+y1])
-                finally:
-                    cap.release()
-                image = transform(image)
-            elif contrast == 'clahe':
-                image = sam2_input_transform(contrast)(image)
+            image = annotation_input(self.image, roi, contrast, self.video, self.origin)
             with torch.inference_mode(), inference_context(device):
                 self.predictor.set_image(cv2.cvtColor(image, cv2.COLOR_BGR2RGB))
             self.predictor_view = view

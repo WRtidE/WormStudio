@@ -5,12 +5,12 @@ const path = require('node:path');
 const vm = require('node:vm');
 
 const source = fs.readFileSync(path.join(__dirname, '../web/manual_worm_annotation.js'), 'utf8');
-const predict = source.slice(source.indexOf('async function predict()'), source.indexOf('function stroke('));
+const predict = source.slice(source.indexOf('let predictionRequest='), source.indexOf('function stroke('));
 
 function fixture() {
   const worm = {points: [{label: 1}], mask: 'previous', token: 'prior', candidate: 2};
   const context = vm.createContext({
-    busy: false, saved: false, active: () => worm, selected: 1, roi: null,
+    AbortController, AbortSignal, busy: false, saved: false, active: () => worm, selected: 1, roi: null,
     $(selector) {
       assert.equal(selector, '#tracking-contrast');
       return {value: 'edge_refine'};
@@ -34,7 +34,8 @@ function fixture() {
     return {ok: true, status: ++polls === 1 ? 202 : 200, json: async () =>
       polls === 1 ? {job: 'work'} : {mask: 'new', prediction_token: 'next', candidate: 0}};
   };
-  return {worm, context, run: () => vm.runInContext(predict + '\npredict()', context)};
+  vm.runInContext(predict,context);
+  return {worm, context, run: () => context.predict()};
 }
 
 test('polling applies the completed mask and preserves refinement tokens', async () => {
@@ -100,4 +101,15 @@ test('alternating chambers preserve independent strokes, prompts and structural 
   for(let i=0;i<12;i++)await run('undo()');
   assert.deepEqual(Array.from(context.objects.get(1).points,p=>p.x),[0,1,2]);
   assert.equal(writes,3);
+});
+
+test('switching contrast during a prediction replaces the old job and rejects its pixels',async()=>{
+ const {context,run,worm}=fixture();let finish;
+ const jobs=[];context.annotationPost=async(_,body)=>{jobs.push(body);return {job:'job'+jobs.length};};
+ context.fetch=async url=>({ok:true,status:200,json:async()=>({mask:url.split('=').pop()})});
+ context.decode=mask=>mask==='job1'?new Promise(r=>{finish=r}):Promise.resolve(mask);
+ const first=run();await new Promise(r=>setImmediate(r));
+ context.$=()=>({value:'clahe'});await run();finish('stale');await first;
+ assert.equal(jobs.length,2);assert.equal(jobs[1].replace_job,'job1');assert.equal(jobs[1].sam2_input_contrast,'clahe');
+ assert.equal(worm.mask,'job2');assert.equal(context.busy,false);
 });

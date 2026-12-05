@@ -65,3 +65,28 @@ test('chamber exports identify the video and physical chamber next to each measu
  assert.match(rows[0],/^"视频","源文件","任务","培养槽","线虫"/);
  assert.match(rows[1],/^"sample.mp4","","","3","1","120","100","123.45678"$/);
 });
+
+test('all four trend selectors seek the hovered frame, including a missing value and scaled SVG coordinates',()=>{
+ const source=fs.readFileSync(require.resolve('../web/phenotype-results.js'),'utf8');
+ const nodes=new Map(),calls=[];
+ function element(tag){return {tag,children:[],attrs:{},append(n){this.children.push(n)},replaceChildren(){this.children=[]},
+  setAttribute(k,v){this.attrs[k]=v},getScreenCTM(){return {inverse:()=>.5}}};}
+ const el=id=>{if(!nodes.has(id))nodes.set(id,element(id));return nodes.get(id);};
+ const timeline={fps:2,frames:[0,null,2].map(value=>[{worm_id:4,length_um:value,mean_width_um:value,midbody_width_um:value,speed_um_s:value}]),
+  review_plan:{intervals:[{worm_id:4,start:0,end:1}]}};
+ el('summary-trends').open=true;
+ const ctx=vm.createContext({el,selected:4,current:{measurement_mode:'physical'},timeline,SummaryMetrics:metrics,number:metrics.number,
+  document:{createElementNS:(_,tag)=>element(tag)},window:{StudioResults:{openFrame:(...args)=>calls.push(args)}},
+  DOMPoint:class{constructor(x){this.x=x;}matrixTransform(scale){return {x:this.x*scale};}}});
+ vm.runInContext(source.slice(source.indexOf('function drawTrend()'),source.indexOf(' const render=(data,run)')),ctx);
+ for(const kind of ['length','speed','midbody_width','width']){
+  el('summary-trend-metric').value=kind;ctx.drawTrend();
+  const [svg]=el('summary-trend-chart').children;
+  assert.equal(svg.children.filter(n=>n.tag==='rect').length,2);
+  const event={clientX:836,clientY:50};svg.onpointermove(event);
+  assert.match(el('summary-trend-note').textContent,/第 1 帧.*0.5 s.*缺失/);
+  assert.equal(svg.children.at(-1).attrs.visibility,'visible');svg.onclick(event);
+  assert.deepEqual(calls.at(-1),[4,1]);
+  svg.onpointerleave();assert.equal(svg.children.at(-1).attrs.visibility,'hidden');
+ }
+});

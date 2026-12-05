@@ -38,6 +38,28 @@ def single_worm_default(root=PROJECT_ROOT):
     return model
 
 
+def model_preference(selection=None, *, root=PROJECT_ROOT):
+    """Check the local adapter before offering or saving it as a new-task default."""
+    from run_storage import replace_bytes
+    if selection is not None and selection not in ('large', WORM21):
+        raise ValueError('不支持的单虫模型')
+    adapter = model_spec(WORM21)
+    try:
+        checkpoint_path(adapter, verify=True)
+        status = 'verified'
+    except FileNotFoundError:
+        status = 'missing'
+    except ValueError:
+        status = 'mismatch'
+    if selection is not None:
+        if selection == WORM21 and status != 'verified':
+            raise ValueError('适配权重缺失或未通过 SHA-256 校验')
+        path = root/'config/single_worm_model.local.json'
+        replace_bytes(path, (json.dumps(dict(sam2_model=selection)) + '\n').encode('utf-8'))
+    return dict(selected=single_worm_default(root), adapter=status,
+                large_installed=checkpoint_path(model_spec('large')).is_file())
+
+
 def input_model(config, path=None, *, root=PROJECT_ROOT):
     """Resolve a new input once; snapshots without a model predate the adapter."""
     if 'sam2_model' in config:
@@ -78,3 +100,10 @@ def tracking_model_matches(summary, size='large'):
             summary.get('sam2_model',size)==size and
             summary.get('model_config',spec['config'])==spec['config'] and
             summary.get('checkpoint',spec['checkpoint'])==spec['checkpoint'])
+
+
+if __name__ == '__main__':
+    import argparse
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--select', choices=['large', WORM21])
+    print(json.dumps(model_preference(parser.parse_args().select)))

@@ -13,7 +13,11 @@ def phenotype_results(folder):
     if rows is None:
         with (folder/'worm_summary.csv').open(encoding='utf-8-sig', newline='') as handle:
             rows = list(csv.DictReader(handle))
-    return present_report(report, rows)
+    result = present_report(report, rows)
+    plan = folder/'review-intervals.json'
+    if plan.is_file():
+        result['review_plan'] = json.loads(plan.read_text(encoding='utf-8'))
+    return result
 
 
 def present_report(report, rows):
@@ -217,7 +221,7 @@ def present_report(report, rows):
         activity = row.get('activity_class_provisional','unknown_insufficient_valid_data')
         result['worms'].append(dict(worm_id=number(row.get('worm_id')),frames=total,valid_frames=valid,mask_valid_frames=masks,
             identity_note=identity_note,identity_valid_frames=identity_frames,
-            metrics=metrics,head=dict(confirmed=confirmed,label='人工确认 + 自动候选' if head_status=='mixed_head_assignments' else
+            metrics=metrics,head=dict(confirmed=confirmed, manual_available=manual_available,label='人工确认 + 自动候选' if head_status=='mixed_head_assignments' else
                 '人工已确认' if confirmed else '外观＋相对摆动候选，待确认' if head_status in ('unconfirmed_relative_motion_candidate','unconfirmed_appearance_candidate','unconfirmed_temporal_candidate') else 'TWARDIS 候选，待确认' if head_status=='unconfirmed_twardis_motion_candidate' else
                 '候选，待确认' if candidate else '未确认',note=head_note),
             activity=dict(code=activity,label='B · 慢速局部活动' if activity=='B' and 'head_cycle_amplitude_deg' in row else activity_labels.get(activity,'无法分类'),provisional=activity in ('A','B','C')),

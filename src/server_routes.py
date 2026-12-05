@@ -549,15 +549,17 @@ def create_server(annotation=None, progress=None, *, root=PROJECT_ROOT, annotati
                 config = progress.config
             if run is None: raise ValueError('请先结束当前任务或停止批处理')
             size=int(self.headers.get('Content-Length','0'))
-            if not 0<size<=8192: raise ValueError('任务请求无效')
+            limit = 1024 * 1024 if self.path == '/api/apply-head-reviews' else 8192
+            if not 0 < size <= limit: raise ValueError('任务请求无效')
             body=json.loads(self.rfile.read(size))
+            if not isinstance(body, dict): raise ValueError('任务请求无效')
             from workspace_sessions import reopen,load_config
             sample = body.get('sample')
             if self.path=='/api/open-run': reopen(progress,root,sample,expected_run=run)
             elif self.path=='/api/refresh-video':
                 progress.queue_result(sample, run)
             else:
-                if self.path in ('/api/confirm-head','/api/auto-head','/api/remove-head','/api/review-identity','/api/remove-identity-review'):
+                if self.path in ('/api/apply-head-reviews','/api/confirm-head','/api/auto-head','/api/remove-head','/api/review-identity','/api/remove-identity-review'):
                     if not config or sample != config['sample']:
                         raise ValueError('当前结果已改变，请重新加载后复核')
                     from workspace_sessions import confirm_head
@@ -573,6 +575,10 @@ def create_server(annotation=None, progress=None, *, root=PROJECT_ROOT, annotati
                     elif self.path=='/api/remove-identity-review':
                         from workspace_sessions import remove_identity_review
                         settings=remove_identity_review(root,body.get('sample'),body.get('review_id'))
+                    elif self.path=='/api/apply-head-reviews':
+                        if progress.data.get('read_only'): raise ValueError('只读结果不能提交头尾修正')
+                        from workspace_sessions import apply_head_reviews
+                        settings = apply_head_reviews(root, sample, body.get('worm_id'), body.get('add'), body.get('remove_ids'))
                     elif self.path=='/api/confirm-head':
                         settings=confirm_head(root,body.get('sample'),body.get('worm_id'),body.get('frame'),body.get('endpoint'))
                     else:
@@ -712,6 +718,20 @@ def create_server(annotation=None, progress=None, *, root=PROJECT_ROOT, annotati
             size = int(self.headers.get('Content-Length', '0'))
             limit = 64 * 1024 * 1024 if self.path in ('/save', '/api/annotation-metrics') else 8192
             if not 0 < size <= limit: raise ValueError('标注请求过大或为空')
+            if self.path == '/api/enhanced-preview':
+                from sam2_mask_predictor import annotation_input, input_roi
+                from sam2_models import input_contrast
+                body = json.loads(self.rfile.read(size))
+                if not isinstance(body, dict): raise ValueError('预览参数无效')
+                mode = input_contrast(body.get('mode'))
+                if mode not in ('static_background', 'clahe'): raise ValueError('请选择增强方式')
+                image, video, origin, token = annotation.image, annotation.video, annotation.crop[:2], annotation.token
+                roi = input_roi(image, body.get('roi'))
+                with self.server.outside_control():
+                    data = png(annotation_input(image, roi, mode, video, origin))
+                if self.server.annotation is not annotation or token != annotation.token:
+                    self.respond(409, dict(error='标注帧已切换')); return
+                self.respond(200, data, 'image/png'); return
             if self.path == '/api/annotation-metrics':
                 from annotation_metrics import measure_annotation
                 from types import SimpleNamespace
@@ -724,6 +744,7 @@ def create_server(annotation=None, progress=None, *, root=PROJECT_ROOT, annotati
                 self.respond(200, result); return
             body = json.loads(self.rfile.read(size))
             if self.path in ('/predict', '/api/prediction'):
+                if not isinstance(body, dict): raise ValueError('预测请求格式无效')
                 if annotation.done.is_set():
                     raise ValueError('本次标注已保存')
                 job = self.server.submit_prediction(annotation, body)
@@ -874,6 +895,7 @@ def create_server(annotation=None, progress=None, *, root=PROJECT_ROOT, annotati
             '/api/open-run': post_result_action,
             '/api/resume-run': post_result_action,
             '/api/refresh-video': post_result_action,
+            '/api/apply-head-reviews': post_result_action,
             '/api/confirm-head': post_result_action,
             '/api/auto-head': post_result_action,
             '/api/remove-head': post_result_action,
@@ -898,6 +920,7 @@ def create_server(annotation=None, progress=None, *, root=PROJECT_ROOT, annotati
             '/save': post_annotation_result,
             '/predict': post_annotation_result,
             '/api/prediction': post_annotation_result,
+            '/api/enhanced-preview': post_annotation_result,
             '/api/annotation-metrics': post_annotation_result,
         }
 
@@ -969,6 +992,7 @@ def create_server(annotation=None, progress=None, *, root=PROJECT_ROOT, annotati
                 self.chamber_videos.pool.shutdown(wait=True, cancel_futures=True)
 
     server = WorkspaceServer(('127.0.0.1', 0), Handler)
+    server.workspace_root = root
     server.scrub_previews = ScrubPreviews()
     from chamber_videos import ChamberVideos
     server.chamber_videos = ChamberVideos(root)

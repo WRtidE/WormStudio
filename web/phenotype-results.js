@@ -95,7 +95,7 @@ const renderPhenotypes=(()=>{
  }
  function select(id,sync=true){
   if(!current?.worms.some(w=>w.worm_id===Number(id)))return;
-  selected=Number(id);draw();const picker=el('result-worm');
+  selected=Number(id);draw();window.StudioResults?.updateReviewAction();const picker=el('result-worm');
   if(sync&&picker&&!picker.disabled&&Number(picker.value)!==selected){picker.value=selected;picker.dispatchEvent(new Event('change',{bubbles:true}));}
  }
  function comparison(){
@@ -141,11 +141,21 @@ const renderPhenotypes=(()=>{
   const pixel=current.measurement_mode==='pixels',kind=el('summary-trend-metric').value||'length';
   const spec={length:['length_'+(pixel?'px':'um'),'体长',pixel?'px':'μm'],speed:['speed_'+(pixel?'px':'um')+'_s','运动速度',pixel?'px/s':'μm/s'],midbody_width:['midbody_width_'+(pixel?'px':'um'),'中部体宽',pixel?'px':'μm'],width:['mean_width_'+(pixel?'px':'um'),'平均体宽',pixel?'px':'μm']}[kind];
   const points=SummaryMetrics.series(timeline,selected,spec[0]),valid=points.filter(p=>p.value!==null),chart=el('summary-trend-chart');chart.replaceChildren();
-  if(!valid.length){el('summary-trend-note').textContent=timeline?'该指标暂无可靠的逐帧数据。':'正在读取逐帧指标…';return;}
-  let min=Infinity,max=-Infinity;for(const point of valid){min=Math.min(min,point.value);max=Math.max(max,point.value);}const nonnegative=min>=0,padding=Math.max((max-min)*.12,Math.abs(max)*.03,1e-6);min-=padding;max+=padding;if(kind==='speed'&&nonnegative)min=0;
+  if(!points.length){el('summary-trend-note').textContent='正在读取逐帧指标…';return;}
+  let min=valid.length?Infinity:0,max=valid.length?-Infinity:1;for(const point of valid){min=Math.min(min,point.value);max=Math.max(max,point.value);}const nonnegative=min>=0,padding=Math.max((max-min)*.12,Math.abs(max)*.03,1e-6);min-=padding;max+=padding;if(kind==='speed'&&nonnegative)min=0;
   const duration=Math.max(points.at(-1)?.time||0,1/timeline.fps),svg=document.createElementNS('http://www.w3.org/2000/svg','svg');svg.setAttribute('viewBox','0 0 800 250');svg.setAttribute('role','img');svg.setAttribute('aria-label',spec[1]+'随时间变化');chart.append(svg);
   const shape=(tag,attrs,text)=>{const node=document.createElementNS(svg.namespaceURI,tag);for(const [key,value]of Object.entries(attrs))node.setAttribute(key,value);if(text!==undefined)node.textContent=text;svg.append(node);return node;};
   const x=t=>62+712*t/duration,y=v=>208-174*(v-min)/(max-min);
+  const shade=(start,end,color)=>{
+   const left=Math.max(62,x((start-.5)/timeline.fps)),right=Math.min(774,x((end+.5)/timeline.fps));
+   shape('rect',{x:left,y:34,width:Math.max(1,right-left),height:174,fill:color});
+  };
+  for(const task of (timeline.review_plan || current.review_plan)?.intervals || [])
+   if(task.worm_id===selected)shade(task.start,task.end,'#fbefd8');
+  for(let i=0;i<points.length;i++)if(points[i].value===null){
+   const start=i;while(i+1<points.length && points[i+1].value===null)i++;
+   shade(start,i,'#e8ecee');
+  }
   for(let i=0;i<4;i++){const value=min+(max-min)*i/3,yy=y(value);shape('line',{x1:62,x2:774,y1:yy,y2:yy,stroke:'#e5ebe7'});shape('text',{x:52,y:yy+4,'text-anchor':'end',fill:'#75847c','font-size':11},number(value,2));}
   for(let i=0;i<5;i++)shape('text',{x:x(duration*i/4),y:230,'text-anchor':'middle',fill:'#75847c','font-size':11},number(duration*i/4,2));
   shape('text',{x:62,y:18,fill:'#52695c','font-size':12},spec[1]+' ('+spec[2]+')');shape('text',{x:774,y:246,'text-anchor':'end',fill:'#75847c','font-size':11},'时间 (s)');
@@ -173,8 +183,19 @@ const renderPhenotypes=(()=>{
    }
    shape('path',{d:path.join(' '),fill:'none',stroke:'#39755b','stroke-width':2,'stroke-linecap':'round'});
   }
-  const note=`显示线虫 ${selected} 的${spec[1]}；缺失帧保持断开。`;el('summary-trend-note').textContent=note;
-  svg.onpointermove=event=>{const box=svg.getBoundingClientRect(),fraction=Math.max(0,Math.min(1,((event.clientX-box.left)/box.width*800-62)/712)),point=points[Math.round(fraction*(points.length-1))];el('summary-trend-note').textContent=`${number(point.time,3)} s · ${spec[1]} ${SummaryMetrics.display({key:spec[0],value:point.value}).value} ${spec[2]}`;};svg.onpointerleave=()=>{el('summary-trend-note').textContent=note;};
+  const note=`显示线虫 ${selected} 的${spec[1]}；浅黄为待复核段，灰色为缺失段。点击可查看对应帧。`;el('summary-trend-note').textContent=note;
+  const line=shape('line',{y1:34,y2:208,stroke:'#395d50',visibility:'hidden'});
+  const frameAt=event=>{
+   const local=new DOMPoint(event.clientX,event.clientY).matrixTransform(svg.getScreenCTM().inverse());
+   return Math.max(0,Math.min(points.length-1,Math.round((local.x-62)/712*duration*timeline.fps)));
+  };
+  svg.onpointermove=event=>{
+   const frame=frameAt(event),point=points[frame],xx=x(point.time);
+   line.setAttribute('x1',xx);line.setAttribute('x2',xx);line.setAttribute('visibility','visible');
+   el('summary-trend-note').textContent=`第 ${frame} 帧 · ${number(point.time,3)} s · ${spec[1]} ${point.value===null?'缺失':number(point.value)+' '+spec[2]}`;
+  };
+  svg.onpointerleave=()=>{line.setAttribute('visibility','hidden');el('summary-trend-note').textContent=note;};
+  svg.onclick=event=>window.StudioResults.openFrame(selected,frameAt(event));
  }
  const render=(data,run)=>{
   el('summary-export-all').hidden=!(data?.worms?.length>1);

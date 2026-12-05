@@ -402,6 +402,50 @@ class ManualAnnotationTests(unittest.TestCase):
             annotation.predict(dict(prompt, sam2_input_contrast='static_background'))
             self.assertEqual(transform.call_count, 1)
 
+    def test_enhanced_preview_uses_predictor_roi_and_preserves_original(self):
+        from sam2_mask_predictor import annotation_input
+        annotation = manual.Annotation(self.settings)
+        rng = np.random.default_rng(21)
+        annotation.image = rng.integers(35,95,annotation.image.shape,dtype=np.uint8)
+        original = annotation.image.copy()
+        server = manual.create_server(annotation)
+        thread = threading.Thread(target=server.serve_forever); thread.start()
+        url = f'http://127.0.0.1:{server.server_port}/api/enhanced-preview'
+        def request(body,token):
+            return urllib.request.urlopen(urllib.request.Request(url,json.dumps(body).encode(),headers={'X-Annotation-Token':token}))
+        try:
+            rect=[3,7,61,42]
+            for mode in ('clahe','static_background'):
+                with request(dict(mode=mode,roi=rect),annotation.token) as response:
+                    image=cv2.imdecode(np.frombuffer(response.read(),np.uint8),cv2.IMREAD_COLOR)
+                np.testing.assert_array_equal(image,annotation_input(original,rect,mode,annotation.video,annotation.crop[:2]))
+            np.testing.assert_array_equal(annotation.image,original)
+            for body,token,status in [(dict(mode='clahe'), 'old',403),(dict(mode='clahe',roi=[-1,0,50,40]),annotation.token,400)]:
+                with self.assertRaises(urllib.error.HTTPError) as err:request(body,token)
+                self.assertEqual(err.exception.code,status)
+        finally:
+            server.shutdown();server.server_close();thread.join()
+
+    def test_model_preference_rechecks_weight_before_write_and_preserves_open_session(self):
+        import hashlib
+        from sam2_models import WORM21, model_preference, model_spec
+        (self.root/'config').mkdir(exist_ok=True)
+        checkpoint=self.root/'adapter.pt'
+        spec=dict(model_spec(WORM21),sha256=hashlib.sha256(b'verified').hexdigest())
+        active=manual.Annotation.from_video(Path(self.settings['video']),root=self.root)
+        with patch.dict(os.environ,{'WORMSTUDIO_SAM21_WORM_CHECKPOINT':str(checkpoint)}), \
+                patch('sam2_models.model_spec',side_effect=lambda name:spec if name==WORM21 else model_spec(name)):
+            self.assertEqual(model_preference(root=self.root)['adapter'],'missing')
+            checkpoint.write_bytes(b'verified')
+            self.assertEqual(model_preference(WORM21,root=self.root)['selected'],WORM21)
+            self.assertEqual(active.model_size,'large')
+            self.assertEqual(manual.Annotation.from_video(Path(self.settings['video']),root=self.root).model_size,WORM21)
+            model_preference('large',root=self.root)
+            checkpoint.write_bytes(b'changed')
+            with self.assertRaisesRegex(ValueError,'SHA-256'):model_preference(WORM21,root=self.root)
+            state=model_preference(root=self.root)
+            self.assertEqual((state['selected'],state['adapter']),('large','mismatch'))
+
     def test_predict_api_requires_token(self):
         annotation = manual.Annotation(self.settings)
         server = manual.create_server(annotation)
@@ -454,6 +498,10 @@ class ManualAnnotationTests(unittest.TestCase):
                 with self.assertRaises(urllib.error.HTTPError) as error:
                     request('/api/prediction', b'{}')
                 self.assertEqual(error.exception.code, 409)
+                _, replacement = request('/api/prediction', json.dumps(dict(replace_job=accepted['job'])).encode())
+                with self.assertRaises(urllib.error.HTTPError) as stale: request(status_url)
+                self.assertEqual(stale.exception.code,409)
+                status_url='/api/prediction?job='+replacement['job']
                 finish.set()
                 deadline = time.monotonic() + 3
                 while True:

@@ -87,3 +87,12 @@ test('the progress page keeps polling across chamber handoffs, failures and a re
  assert.deepEqual(dom('#batch-progress-items').children.map(n=>n.dataset.status),['complete','failed','complete']);
  assert.deepEqual(previews,['run-23','run-23','run-23','run-23',null,'run-24','run-25','run-25']);
 });
+
+test('recovery messages explain OS and CUDA errors and distinguish active annotations from resume',()=>{
+ for(const [raw,expected] of [['PermissionError: [Errno 13] denied',/权限/],['Operation not permitted',/权限/],
+ ['FileNotFoundError: [Errno 2]',/文件/],['[WinError 123] invalid path',/路径/],['CUDA out of memory',/显存|显卡内存/]]){
+  const shown=presentation.error(raw);assert.match(shown,expected);assert.doesNotMatch(shown,/Errno|WinError|Traceback/);
+ }
+ assert.equal(presentation.sessionView({status:'preparing',annotation_active:true}),'annotation');
+ assert.equal(presentation.sessionView({status:'preparing',annotation_active:false}),'progress');
+});

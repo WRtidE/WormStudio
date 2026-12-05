@@ -357,12 +357,16 @@ class PipelineProgress:
             return self.data.get('saved_elapsed_seconds')
         return round((self.ended or time.time()) - self.started, 1) if self.started else 0
 
+    def annotation_active(self):
+        annotation = self.server.annotation if self.server else None
+        return bool(self.data['status'] == 'preparing' and annotation and not annotation.done.is_set())
+
     def progress_response(self, previous, chamber_videos):
         with self.lock:
             batch = self.batch
             # Session transitions and queue dispatch can happen between persisted stages.
             key = (self.run_id, self.revision, self.data['status'], self.data['sample'],
-                   self.data['detail'], self.data['notice'], self.config and self.config.get('video'),
+                   self.annotation_active(), self.data['detail'], self.data['notice'], self.config and self.config.get('video'),
                    batch and (batch.revision, batch.running, batch.dispatch_error), chamber_videos)
             revision = hashlib.sha256(json.dumps(key).encode()).hexdigest()
             if previous == revision:
@@ -386,6 +390,10 @@ class PipelineProgress:
             result['preview_run'] = self.run_id if self.preview_dir else None
             result['video_path'] = self.config.get('video') if self.config else None
             result['can_reannotate'] = bool(self.config and self.config.get('video') and not self.data.get('read_only'))
+            result['annotation_active'] = self.annotation_active()
+            result['can_retry'] = bool(result['status'] in ('failed', 'cancelled') and self.config and self.server
+                                       and (self.server.workspace_root/'outputs'/self.config['sample']/'pipeline-config.json').is_file()
+                                       and not result.get('read_only'))
             result['can_edit_preview_masks'] = bool(result['can_reannotate'] and self.preview_dir)
             return result
 

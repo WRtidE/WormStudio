@@ -158,6 +158,7 @@
 
       </section>
       <section id="result-summary-panel" class="result-dashboard" aria-label="整段线虫指标">
+        <aside id="review-action-bar" class="head-status-card" hidden><span id="review-action-text"></span> <button id="review-action-go" class="small-button">去复核</button></aside>
         <section id="phenotype-panel" hidden>
           <div class="summary-context-row"><p id="phenotype-context"></p><div id="phenotype-worms"></div></div>
           <div id="summary-core" class="summary-core" aria-label="核心指标"></div>
@@ -196,7 +197,8 @@
           </details>
         </details>
         <section class="head-status-card" aria-label="头尾判断"><h3 id="result-head-status">正在读取头尾状态</h3><details class="head-evidence"><summary>判断依据与画面说明</summary><p id="result-head-explanation"></p><p id="result-head-evidence"></p></details><button id="head-auto" class="small-button" hidden>重新识别头尾</button><p id="head-auto-message" role="status"></p>
-          <details id="head-correction"><summary>修改头尾</summary><button id="head-first" class="small-button">跳到首帧</button><p id="head-choice-note"></p><div class="head-choice-buttons"><button id="head-a" class="small-button" disabled>A 端是头</button><button id="head-b" class="small-button" disabled>B 端是头</button></div><p id="head-review-message" role="status"></p><details><summary>标注记录与撤销</summary><p>同一可靠片段内意见冲突时，暂停该片段头摆。撤销会创建新结果。</p><div id="head-anchor-list"></div></details></details>
+          <details id="head-correction"><summary>修改头尾</summary><button id="head-first" class="small-button">跳到首帧</button><p id="head-choice-note"></p><div class="head-choice-buttons"><button id="head-a" class="small-button" disabled>A 端是头</button><button id="head-b" class="small-button" disabled>B 端是头</button></div><p id="head-review-message" role="status"></p><details><summary>标注记录与撤销</summary><p>同一可靠片段内意见冲突时，暂停该片段头摆。撤销可先暂存，和其他修正一同应用。</p><div id="head-anchor-list"></div></details>
+          <section id="head-staged" hidden><h4>待应用的头尾修正</h4><ul id="head-staged-list"></ul><button id="head-clear" class="small-button">清空</button> <button id="head-apply" class="primary">应用全部头尾修正并重算</button></section></details>
         </section>
         <aside class="result-frame-metrics" aria-labelledby="result-frame-metrics-title">
           <div class="result-metrics-heading">

@@ -19,13 +19,21 @@
   }
   function error(value) {
     const message=text(value);
+    if(/CUDA.*out of memory|torch\.OutOfMemoryError|CUDA_ERROR_OUT_OF_MEMORY|显存不足/i.test(message))
+      return '显卡内存不足。请关闭占用显存的程序，或缩小分析区域后重新标注。';
+    if(/PermissionError|Permission denied|Operation not permitted|Access is denied|WinError (5|32)\b|Errno (1|13)\]/i.test(message))
+      return '没有读写权限，或文件正被占用。请关闭占用视频或结果文件的程序，并检查目录权限后重试。';
+    if(/WinError (123|206)\b|ENAMETOOLONG|Invalid (?:path|argument)|NotADirectoryError|Errno (20|22)\]/i.test(message))
+      return '文件路径无效或过长。请选择较短的有效目录，并检查文件名后重试。';
     if (/^export 失败/.test(message)) {
       const dest=message.match(/FileNotFoundError:[^\n]*?'([A-Za-z]:[^'\n]+\.mp4)'/);
       const longPath=/WinError 206/.test(message) || (dest && dest[1].replace(/\\\\/g,'\\').length>=260);
       return (longPath?'标注视频的保存路径过长。':'标注视频导出失败。')+
         '已保存跟踪和测量结果。可从历史任务选择「继续此任务」，重试视频导出。';
     }
-    return /Traceback|CalledProcessError|Command\s*\[|File ".+", line/.test(message)
+    if(/FileNotFoundError|No such file|ENOENT|WinError [23]\b|Errno 2\]/i.test(message))
+      return '找不到任务所需的文件。请检查原视频、模型和结果文件的位置，恢复缺失文件后重试。';
+    return /\[(?:Errno|WinError) |Traceback|CalledProcessError|Command\s*\[|File ".+", line/.test(message)
       ? '处理未完成，请检查视频文件、可用内存和结果目录权限。详细记录已保存在本次任务目录。' : message;
   }
   function totalsReady(data) {
@@ -38,7 +46,7 @@
   function sessionView(data) {
     if(data?.batch?.running||awaitingDispatch(data))return 'progress';
     if(!data||data.status==='ready')return 'preview';
-    if(data.status==='preparing')return 'annotation';
+    if(data.status==='preparing')return data.annotation_active?'annotation':'progress';
     return data.status==='complete'?'results':'progress';
   }
   const presentation={text,stage,error,totalsReady,sessionView,awaitingDispatch};
