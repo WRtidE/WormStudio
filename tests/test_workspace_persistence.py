@@ -176,7 +176,7 @@ class WorkspacePersistenceTests(unittest.TestCase):
                     with urllib.request.urlopen(base+'/state') as response: token=json.load(response)['token']
                     if cycle==0:
                         post('/api/draft',body,token)
-                        post('/api/cancel',{},progress.token)
+                        post('/api/cancel',{'run_id': progress.snapshot()['run_id']},progress.token)
                         self.assertEqual(progress.snapshot()['status'],'cancelled')
                     else:
                         with urllib.request.urlopen(base+'/api/draft') as response:

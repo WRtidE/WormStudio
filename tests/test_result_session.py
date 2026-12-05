@@ -314,7 +314,7 @@ class ResultSessionTests(unittest.TestCase):
         self.progress.data['status'] = 'ready'
         with self.post('/api/new-video', {'video_path': str(self.video)}):
             pass
-        with self.post('/api/cancel', {}):
+        with self.post('/api/cancel', {'run_id': self.progress.snapshot()['run_id']}):
             pass
         old = self.progress.server.annotation
         self.assertTrue(old.done.is_set())
@@ -329,6 +329,36 @@ class ResultSessionTests(unittest.TestCase):
         self.assertFalse(self.progress.next_ready.is_set())
         self.assertIsNone(self.progress.next_settings)
 
+    def test_stop_confirmation_survives_dispatch_of_the_same_task(self):
+        self.progress.data['status'] = 'ready'
+        with self.post('/api/new-video', {'video_path': str(self.video)}):
+            pass
+        with urllib.request.urlopen(self.url + '/api/progress') as response:
+            confirmed = json.load(response)['run_id']
+        settings = self.progress.wait()
+        self.progress.configure(settings, dict(frames=6, ids=[1]), [], self.root/'running')
+        with self.post('/api/cancel', {'run_id': confirmed}):
+            pass
+        self.assertTrue(self.progress.cancel_requested.is_set())
+
+    def test_stale_confirmation_cannot_stop_a_replacement_task(self):
+        self.progress.data['status'] = 'ready'
+        with self.post('/api/new-video', {'video_path': str(self.video)}):
+            pass
+        with urllib.request.urlopen(self.url + '/api/progress') as response:
+            first = json.load(response)['run_id']
+        with self.post('/api/cancel', {'run_id': first}):
+            pass
+        with self.post('/api/new-video', {'video_path': str(self.video)}):
+            pass
+        for body in ({'run_id': first}, {}):
+            with self.subTest(body=body), self.assertRaises(urllib.error.HTTPError) as error:
+                self.post('/api/cancel', body)
+            self.assertEqual(error.exception.code, 400)
+            self.assertFalse(self.progress.cancel_requested.is_set())
+            self.assertFalse(self.progress.server.annotation.done.is_set())
+            self.assertEqual(self.progress.snapshot()['status'], 'preparing')
+
     def test_cancel_preparation_keeps_draft_and_releases_annotation(self):
         from workspace_sessions import save_draft,get_draft
         self.progress.data.update(status='ready')
@@ -336,7 +366,7 @@ class ResultSessionTests(unittest.TestCase):
         settings = self.progress.wait()
         annotation=self.progress.server.annotation
         save_draft(annotation,{'note':'synthetic draft'})
-        with self.post('/api/cancel',{}): pass
+        with self.post('/api/cancel', {'run_id': self.progress.snapshot()['run_id']}): pass
         self.assertTrue(annotation.done.is_set())
         self.assertIsNone(annotation.result)
         self.assertEqual(self.progress.snapshot()['status'],'cancelled')

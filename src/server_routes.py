@@ -541,18 +541,20 @@ def create_server(annotation=None, progress=None, *, root=PROJECT_ROOT, annotati
         def post_result_action(self):
             if self.headers.get('X-Annotation-Token') != progress.token:
                 self.respond_before_body(403,dict(error='Invalid processing session')); return
-            if self.path == '/api/cancel':
-                progress.cancel()
-                self.respond_before_body(200,dict(cancelling=True));return
-            with progress.lock:
-                run = progress.idle_run()
-                config = progress.config
-            if run is None: raise ValueError('请先结束当前任务或停止批处理')
+            if self.path != '/api/cancel':
+                with progress.lock:
+                    run = progress.idle_run()
+                    config = progress.config
+                if run is None: raise ValueError('请先结束当前任务或停止批处理')
             size=int(self.headers.get('Content-Length','0'))
             limit = 1024 * 1024 if self.path == '/api/apply-head-reviews' else 8192
             if not 0 < size <= limit: raise ValueError('任务请求无效')
             body=json.loads(self.rfile.read(size))
             if not isinstance(body, dict): raise ValueError('任务请求无效')
+            if self.path == '/api/cancel':
+                progress.cancel(body.get('run_id'))
+                self.respond(200, dict(cancelling=True))
+                return
             from workspace_sessions import reopen,load_config
             sample = body.get('sample')
             if self.path=='/api/open-run': reopen(progress,root,sample,expected_run=run)

@@ -837,7 +837,18 @@ body .panel-dock [data-floating-panel]>.floating-bar,body .panel-dock [data-floa
 #results-workspace.group-summary :is(#result-analysis-details,#result-exports,#result-more) {display:none;}
 #chamber-rows td button + button { margin-left:4px; }
 .result-scrubber { display:flex; flex-direction:column; gap:1px; padding-top:0; }
-.result-scrubber .result-quality-track { position:relative; inset:auto; margin:0 7px; }
+.result-player { --review-yellow:#efbc38; }
+.result-seek-bar { position:relative; display:grid; align-items:center; }
+.result-quality-track { position:absolute; inset-inline:7px; height:7px; border-radius:4px; overflow:hidden; background:#b1c2ad; pointer-events:none; }
+.result-quality-track span { position:absolute; height:100%; min-width:2px; background:var(--review-yellow); }
+#result-frame { position:relative; appearance:none; height:20px; background:transparent; }
+#result-frame::-webkit-slider-runnable-track { height:8px; background:transparent; }
+#result-frame::-webkit-slider-thumb { appearance:none; width:14px; height:14px; margin-top:-3px; border:2px solid white; border-radius:50%; background:#425d49; box-shadow:0 0 0 1px #425d49; }
+#result-frame::-moz-range-track { background:transparent; }
+#result-frame::-moz-range-thumb { box-sizing:border-box; width:14px; height:14px; border:2px solid white; border-radius:50%; background:#425d49; box-shadow:0 0 0 1px #425d49; }
+#timeline-review:not([hidden]) { display:flex; flex:none; flex-wrap:wrap; align-items:center; gap:4px 10px; padding:3px 10px; background:#fff9e7; color:#604b1a; font-size:12px; }
+#timeline-review-note::before { content:''; display:inline-block; width:9px; height:9px; border-radius:2px; background:var(--review-yellow); margin-right:6px; }
+#timeline-review-go { margin-left:auto; }
 #result-event-track { position:relative; height:30px; margin:0 7px; }
 .event-pin { position:absolute; bottom:5px; transform:translateX(-50%); display:grid; place-items:center; min-width:22px; height:22px; padding:0 3px; border:0; border-radius:50%; background:var(--event-color,#4e605b); color:white; font:600 12px/1 system-ui; cursor:pointer; }
 .event-pin::after { content:""; position:absolute; top:100%; border:4px solid transparent; border-top-color:var(--event-color,#4e605b); }

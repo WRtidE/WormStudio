@@ -2,7 +2,7 @@ import {fetchProgress} from './progress-poll.js';
 const $=s=>document.querySelector(s);
 let latest=null, stopped=false, renderedRows='', renderedBatch='';
 const terminal=new Set(['complete','failed','cancelled']);
-const labels={pending:'等待中',running:'处理中',complete:'已完成',reused:'已复用',failed:'已停止'};
+const labels={pending:'等待中',running:'处理中',complete:'已完成',reused:'已复用',failed:'失败',cancelled:'已停止'};
 function duration(seconds){if(!Number.isFinite(seconds))return '未记录';seconds=Math.max(0,Math.floor(seconds));const m=Math.floor(seconds/60),s=seconds%60;return m>=60?`${Math.floor(m/60)}:${String(m%60).padStart(2,'0')}:${String(s).padStart(2,'0')}`:`${String(m).padStart(2,'0')}:${String(s).padStart(2,'0')}`}
 function text(id,value){$(id).textContent=AnalysisPresentation.text(value)}
 function validFrames(row,key){const n=row[key],total=row.frames;return n===null||n===undefined||!total?'—':`${n} / ${total} · ${(100*n/total).toFixed(1)}%`}
@@ -68,7 +68,10 @@ function draw(data){
  $('#task-bar').classList.toggle('indeterminate',!finished&&!row?.total);$('#task-bar i').style.width=finished?(data.status==='complete'?'100%':`${(row?.fraction||0)*100}%`):`${(row?.fraction||0)*100}%`;
  if(finished||row?.total)$('#task-bar').setAttribute('aria-valuenow',String(finished&&data.status==='complete'?100:Math.round((row?.fraction||0)*100)));else $('#task-bar').removeAttribute('aria-valuenow');
  text('#elapsed',duration(data.elapsed_seconds));text('#total-frames',data.frames||'—');text('#total-worms',data.worm_count||'—');text('#sample',data.sample||'—');text('#output-path',data.output_dir||(finished?'本次任务未建立输出目录':'正在准备输出目录'));
- $('#error-card').hidden=!data.error;text('#error-text',AnalysisPresentation.error(data.error));
+ $('#error-card').hidden=!data.error;
+ text('#error-title',data.status==='cancelled'?'已停止本次任务':'需要检查');
+ text('#error-text',AnalysisPresentation.error(data.error));
+ text('#error-retry',data.status==='cancelled'?'继续此任务':'重试');
  text('#run-notice',data.notice||'');$('#run-notice').hidden=!data.notice||!!data.history_reopened;
  const done=sessionFinished(data);
  $('#error-retry').disabled=!done||!data.can_retry;

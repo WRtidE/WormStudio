@@ -538,7 +538,6 @@
     [video, image, $('#source-text'), $('#unavailable-preview')].forEach(el => el.hidden = true);
     if (!file) return;
     $('#media-kind').textContent = file.kind === 'video' ? '视频预览' : file.kind === 'image' ? '图片预览' : '文件内容';
-    $('#media-description').textContent = WorkspaceLinks.runsForFile(file,runs).length ? '原始文件 · 右侧可打开此视频的历史结果' : '原始文件 · 尚未进行处理';
     const unavailable = message => {
       if (revision !== mediaRevision) return;
       video.hidden = image.hidden = true;
@@ -749,8 +748,9 @@
   }
   function renderLinkedRuns() {
     const target=$('#selected-runs');target.replaceChildren();
-    const related=WorkspaceLinks.runsForFile(selected(),runs);
-    $('#selected-history').hidden=!selected()||selected().kind!=='video';
+    const file=selected(), related=WorkspaceLinks.runsForFile(file,runs);
+    $('#media-description').textContent=related.length?'原始视频 · 在「分析记录」中查看已保存的任务':'原始文件';
+    $('#selected-history').hidden=file?.kind!=='video';
     $('#selected-run-count').textContent=`${related.length} 次`;
     if(!related.length){const note=document.createElement('p');note.textContent='此视频还没有保存的分析记录。';target.append(note);return;}
     for(const run of related){
@@ -888,7 +888,7 @@
         if ((data.status === 'running'||data.batch?.running) && view === 'annotation') showView('progress');
         if (data.status === 'failed' || data.status === 'cancelled') {
           if (view === 'annotation') showView('progress');
-          if(mode==='phenotype' && view==='progress'){status(AnalysisPresentation.error(data.error) || '处理已停止，请查看处理进度。', true);$('#status-text').classList.add('session-error');}
+          if(mode==='phenotype' && view==='progress'){status(AnalysisPresentation.error(data.error) || '处理已停止，请查看处理进度。', data.status==='failed');$('#status-text').classList.add('session-error');}
         } else if (data.status === 'complete' && !data.batch?.running && view !== 'progress') sessionStatus('分析完成 · 可查看逐帧指标并导出结果');
       }
       if (data.status === 'preparing' && !data.batch?.running && ['annotation','progress'].includes(view))
@@ -1013,6 +1013,23 @@
   workspaceMenu.addEventListener('click',event=>{if(event.target.closest('button'))closeWorkspaceMenu();});
   document.addEventListener('pointerdown',event=>{if(!workspaceMenu.contains(event.target)&&!menuButton.contains(event.target))closeWorkspaceMenu();});
   document.addEventListener('keydown',event=>{if(event.key==='Escape')closeWorkspaceMenu();});
+  $('#cancel-run').onclick = () => {
+    const {run_id, video_name, sample, annotation_active, batch} = progress;
+    const dialog = $('#cancel-dialog');
+    $('#cancel-title').textContent = '停止「' + (video_name || sample) + '」？';
+    const detail = annotation_active ? '当前标注会保存为草稿，下次打开同一帧可以继续。'
+      : '已完成的阶段会保留。继续任务时，正在计算的阶段会重新开始。';
+    $('#cancel-detail').textContent = detail + (batch?.running ? '批处理也会停止，待处理项目保留在队列中。' : '');
+    $('#confirm-cancel-run').onclick = async () => {
+      dialog.close();
+      const trigger = $('#cancel-run');
+      trigger.disabled = true;
+      try { await window.WorkspaceActions.run('/api/cancel', {run_id}); }
+      catch (error) { status(AnalysisPresentation.error(error.message), true); }
+      finally { trigger.disabled = false; }
+    };
+    dialog.showModal();
+  };
   $('#open-help').onclick = () => $('#help-dialog').showModal();
   $('#local-file-help').onclick = () => $('#help-dialog').showModal();
   $$('[data-close]').forEach(button => button.onclick = () => $('#' + button.dataset.close).close());

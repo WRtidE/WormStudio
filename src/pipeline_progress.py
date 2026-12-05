@@ -149,7 +149,8 @@ class PipelineProgress:
             self.ended = None
             self.artifacts = {}
             self.frame_metrics = None
-            self.run_id = secrets.token_hex(8)
+            if self.data['status'] != 'preparing' or self.data['sample'] != config['sample']:
+                self.run_id = secrets.token_hex(8)
             self.preview_dir = base / 'live-preview' / self.run_id
             retired, self._owned_preview = self._owned_preview, self.preview_dir
             self.path = base / 'pipeline-progress.json'
@@ -365,8 +366,10 @@ class PipelineProgress:
             if not deferred and not getattr(annotation, 'start_on_submit', False):
                 self._publish_next(copy.deepcopy(annotation.settings))
 
-    def cancel(self):
+    def cancel(self, expected_run):
         with self.lock:
+            if expected_run != self.run_id:
+                raise ValueError('当前任务已改变，请重新确认要停止的任务')
             status = self.data['status']
             if status not in ('running', 'preparing'):
                 raise ValueError('当前没有正在运行的任务')
@@ -425,6 +428,7 @@ class PipelineProgress:
             rows = result['stages']
             result['completed_stages'] = sum(s['status'] in ('complete', 'reused') for s in rows)
             result['percent'] = overall_percent(rows)
+            result['run_id'] = self.run_id
             result['token'] = self.token
             result['preview_run'] = self.run_id if self.preview_dir else None
             result['video_path'] = self.config.get('video') if self.config else None

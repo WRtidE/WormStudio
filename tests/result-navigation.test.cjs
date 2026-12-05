@@ -126,6 +126,45 @@ test('seeking and read-only results cannot stage head choices, and clearing disc
   context.latest.read_only=true;context.updateHeadButtons();assert.equal(el('head-a').disabled,true);
 });
 
+test('the scrubber keeps all uncertain intervals yellow while filters and annotation follow the selected worm',async()=>{
+ const source=fs.readFileSync(require.resolve('../web/studio-results.js'),'utf8');
+ const nodes=new Map(),seeks=[];
+ const node=()=>({children:[],style:{},dataset:{},replaceChildren(){this.children=[];},append(n){this.children.push(n);},
+  focus(){},scrollIntoView(){},querySelector(){return this;}});
+ const el=id=>{if(!nodes.has(id))nodes.set(id,node());return nodes.get(id);};
+ const dimensions=Object.fromEntries(['source','mask','pose','identity','head','scale'].map(k=>[k,k]));
+ const good=Object.fromEntries(Object.keys(dimensions).map(k=>[k,{valid:true,status:'passed'}]));
+ const clean={worm_id:1,head_confirmed:true,head_review_allowed:true,posture_valid:true,display_source:'formal',
+  measurement_mode:'pixels',speed_px_s:null,quality:{dimensions:{...good,scale:{valid:false,status:'pixels'}}}};
+ const candidate={...clean,head_confirmed:false,head_direction_tracked:true};
+ const partial={...clean,head_review_allowed:false};
+ const mask={...candidate,head_review_allowed:false,quality:{dimensions:{...good,mask:{valid:false,status:'rejected'}}}};
+ const rows=[candidate,clean,partial,mask,clean,candidate];
+ const timeline={frame_count:rows.length,frames:rows.map(r=>[r,{...clean,worm_id:2}]),
+  review_plan:{intervals:[{worm_id:1,action:'confirm_head',start:5,end:5,target:5}]}};
+ const ctx=vm.createContext({el,dimensions,latest:{},timeline,worm:1,position:0,ranges:[],reviewTasks:[],
+  document:{createElement:node},video:{pause(){}},showEvents(){},
+  renderReviewPlan(){},text:(id,v)=>{el(id).textContent=v;},seek:f=>seeks.push(f)});
+ ctx.rowAt=f=>timeline.frames[f]?.find(r=>r.worm_id===ctx.worm);
+ vm.runInContext(source.slice(source.indexOf('  function needsReview('),source.indexOf('  let reviewTasks')),ctx);
+ const filter=el('result-issue-filter'),button=el('timeline-review-go'),track=el('result-quality-track');
+ filter.value='all';ctx.issueRanges();assert.deepEqual(Array.from(ctx.ranges,r=>[r.start,r.end]),[[0,0],[2,3],[5,5]]);
+ const painted=track.children.map(n=>({...n.style}));
+ filter.value='mask';ctx.issueRanges();assert.deepEqual(Array.from(ctx.ranges,r=>[r.start,r.end]),[[3,3]]);
+ assert.deepEqual(track.children.map(n=>({...n.style})),painted);
+ ctx.position=3;ctx.showTimelineReview(rows[3]);assert.equal(button.value,'5');
+ await button.onclick({currentTarget:button});assert.deepEqual(seeks,[5]);assert.equal(el('head-correction').open,true);
+ ctx.position=0;ctx.showTimelineReview(rows[0]);assert.equal(button.value,'0');assert.equal(button.dataset.action,'head');
+ ctx.position=2;ctx.showTimelineReview(rows[2]);assert.equal(button.value,'2');assert.equal(button.dataset.action,'inspect');
+ ctx.latest.read_only=true;ctx.position=0;ctx.showTimelineReview(rows[0]);assert.equal(button.dataset.action,'inspect');
+ ctx.worm=2;ctx.issueRanges();ctx.showTimelineReview(ctx.rowAt(0));assert.equal(el('timeline-review').hidden,true);
+ assert.equal(track.children.length,0);
+ timeline.frames=[[{...clean,display_source:'diagnostic_candidate'}]];timeline.frame_count=1;ctx.worm=1;
+ ctx.issueRanges();assert.equal(track.children[0].style.width,'100%');assert.ok(!track.children[0].style.left.includes('NaN'));
+ assert.equal(ctx.needsReview({...clean,contact_bridge:{measured:true}},'pose'),true);
+ assert.equal(ctx.needsReview(null,'all'),true);
+});
+
 test('the review banner opens the recommended frame for the selected worm and hides when quality needs no action',()=>{
  const source=fs.readFileSync(require.resolve('../web/studio-results.js'),'utf8'),calls=[],nodes=new Map();
  const el=id=>{if(!nodes.has(id))nodes.set(id,{});return nodes.get(id);};

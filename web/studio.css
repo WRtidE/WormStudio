@@ -70,9 +70,7 @@
 .result-transport input[type=number] {border:1px solid #dce3d2;border-radius:5px;width:58px;padding:5px;font-size:11px;background:#fcfdf9}
 .result-scrubber {position:relative;flex:1;min-width:40px;padding-top:8px}
 .result-scrubber input {width:100%;margin:0;accent-color:#6b8158;cursor:pointer;height:16px}
-.result-quality-track {position:absolute;left:7px;right:7px;top:0;height:4px;border-radius:3px;overflow:hidden;background:#e6ecdd}
-.result-quality-track span {position:absolute;height:100%;background:#bf9360}
-.review-dot {display:inline-block;width:6px;height:6px;background:#bf9360;border-radius:2px;margin-right:4px}
+
 .result-metrics-heading {display:flex;align-items:center;justify-content:space-between;gap:10px;margin:22px 0 12px}
 .result-metrics-heading h2 {font-size:12px;font-weight:500;color:#657555;white-space:nowrap}
 .result-metrics-heading>span {font-size:10px;color:#8b947f;text-align:right;line-height:1.7}

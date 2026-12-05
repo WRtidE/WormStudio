@@ -35,34 +35,104 @@ window.StudioResults = (() => {
   function text(id, value) { el(id).textContent = AnalysisPresentation.text(value); }
   const rowAt = frame => timeline?.frames[frame]?.find(row => row.worm_id === worm);
   const translate = value => String(value || '').split(';').map(reason => reasons[reason] || reason).filter(Boolean).join('；');
-  const needsReview = (row, dimension) => dimension==='scale' && row?.measurement_mode==='pixels' ? false : !row || (dimension === 'all'
-    ? Object.keys(dimensions).some(name => needsReview(row, name))
-    : dimension==='head' && row.head_direction_tracked ? (row.head_reason==='candidate_motion_conflict' || row.head_anchor_conflict || row.head_angle_method==='review_geometry')
-    : (dimension==='head' && row.head_angle_method==='review_geometry') || !row.quality?.dimensions[dimension]?.valid
-      || ['legacy_unassessed','missing','candidate','unknown'].includes(row.quality?.dimensions[dimension]?.status));
+  function needsReview(row, dimension) {
+    if (!row) return true;
+    if (dimension==='all') return Object.keys(dimensions).some(name=>needsReview(row,name));
+    if (dimension==='scale' && row.measurement_mode==='pixels') return false;
+    if (dimension==='head' && (!row.head_confirmed || row.head_anchor_conflict ||
+        row.head_reason==='candidate_motion_conflict' || row.head_angle_method==='review_geometry')) return true;
+    if (dimension==='pose' && (row.contact_bridge || (row.posture_valid && !row.head_review_allowed) ||
+        row.head_section_status==='body_sequence_estimate' || (row.display_source && !['formal','legacy'].includes(row.display_source)))) return true;
+    const quality=row.quality?.dimensions[dimension];
+    return !quality?.valid || ['legacy_unassessed','missing','candidate','unknown'].includes(quality.status);
+  }
+
+  const pendingHead=row=>row?.head_review_allowed && !row.head_confirmed;
+
+  function includeFrame(intervals,frame) {
+    const last=intervals.at(-1);
+    if (last && last.end===frame-1) last.end=frame;
+    else intervals.push({start:frame,end:frame});
+  }
+  let firstIssue=null, headTarget=null;
 
   function issueRanges() {
-    ranges = []; let count = 0;
     const filter = el('result-issue-filter').value;
-    for (let frame = 0; frame < timeline.frame_count; frame++) {
-      if (!needsReview(rowAt(frame), filter)) continue;
-      count++;
-      const last = ranges.at(-1);
-      if (last && last.end === frame - 1) last.end = frame;
-      else ranges.push({start:frame, end:frame});
+    const all=[];
+    ranges=filter==='all'?all:[];
+    let count=0;
+    headTarget=null;
+    for (let frame=0; frame<timeline.frame_count; frame++) {
+      const row=rowAt(frame);
+      if (!needsReview(row,'all')) continue;
+      includeFrame(all,frame);
+      if (pendingHead(row)) headTarget??=frame;
+      if (ranges===all) count++;
+      else if (needsReview(row,filter)) { includeFrame(ranges,frame); count++; }
     }
+    firstIssue=all[0]?.start ?? null;
+    const recommended=timeline.review_plan?.intervals.find(t=>t.worm_id===worm && t.action==='confirm_head' && pendingHead(rowAt(t.target)));
+    if (recommended) headTarget=recommended.target;
     text('result-issue-count', `${count} / ${timeline.frame_count} 帧`);
     text('result-issue-note', ranges.length ? `${ranges.length} 个连续问题段 · ${filter === 'all' ? '需复核或未评估' : dimensions[filter]}` : '当前筛选未发现问题帧。');
     const track = el('result-quality-track'); track.replaceChildren();
     showEvents(timeline, worm, ranges);
     renderReviewPlan(filter);
-    for (const range of ranges) {
-      const span = document.createElement('span');
-      span.style.left = `${range.start / timeline.frame_count * 100}%`;
-      span.style.width = `${(range.end - range.start + 1) / timeline.frame_count * 100}%`;
+    const lastFrame=timeline.frame_count-1;
+    for (const {start,end} of all) {
+      const span=document.createElement('span');
+      // The slider thumb is centred on integer frames, including both ends.
+      const left=start ? (start-0.5)/lastFrame*100 : 0;
+      const right=end===lastFrame ? 100 : (end+0.5)/lastFrame*100;
+      span.style.left=`min(${left}%, calc(100% - 2px))`;
+      span.style.width=(right-left)+'%';
       track.append(span);
     }
   }
+
+  function showTimelineReview(row) {
+    el('timeline-review').hidden=firstIssue===null;
+    if (firstIssue===null) return;
+    const flagged=needsReview(row,'all');
+    const incomplete=!row || ['source','mask','pose','identity'].some(name=>needsReview(row,name));
+    const headPending=row && !row.head_confirmed;
+    const note=!flagged?'':!row?'本帧缺少识别记录':row.quality?.legacy?'本帧为旧版记录，质量待复核':
+      [incomplete?'本帧识别不完整':'',headPending?'头尾待确认':''].filter(Boolean).join('，') || '本帧质量待复核';
+    const readOnlyHint=latest.read_only && headPending?'。可在当前分析结束后打开历史任务标注头端。':'';
+    text('timeline-review-note','黄色区间待复核'+(note?' · '+note:'')+readOnlyHint);
+    const button=el('timeline-review-go');
+    const mark=latest.read_only || (flagged && !headPending) ? null : pendingHead(row) ? position : headTarget;
+    button.dataset.action=mark===null?'inspect':'head';
+    button.value=String(mark ?? (flagged?position:firstIssue));
+    button.textContent=mark===null?'查看问题帧':mark===position?'标注本帧头端':`去第 ${mark} 帧标注头端`;
+  }
+  el('timeline-review-go').onclick=async event=>{
+    const button=event.currentTarget, target=Number(button.value), mark=button.dataset.action==='head';
+    const sample=latest.sample, id=worm;
+    if (document.fullscreenElement) await document.exitFullscreen();
+    if (mark && latest.summaryOnly) {
+      try {
+        await window.StudioWorkspace.openSavedResult(sample);
+        if (latest.sample===sample) openFrame(id,target,true);
+      } catch (error) { text('timeline-review-note',error.message); }
+      return;
+    }
+    video.pause();
+    const filter=el('result-issue-filter');
+    if (filter.value!=='all') { filter.value='all'; issueRanges(); }
+    el('result-review').open=true;
+    if (mark) {
+      const original=el('result-original');
+      if (original.checked) { original.checked=false; original.onchange(); }
+      el('head-correction').open=true;
+    }
+    const task=reviewTasks.findIndex(t=>t.start<=target && target<=t.end);
+    if (task>=0) { el('result-review-picker').value=task; updateReviewSelection(); }
+    seek(target);
+    const panel=el(mark?'head-correction':'result-review');
+    (mark?panel.querySelector('summary'):filter).focus({preventScroll:true});
+    panel.scrollIntoView({block:'nearest'});
+  };
   let reviewTasks = [], requestedFrame = null;
   function updateReviewAction(){
     const selected=renderPhenotypes.selected();
@@ -244,6 +314,7 @@ window.StudioResults = (() => {
     el('result-prev-issue').disabled = !ranges.some(range => range.start < frame);
     el('result-next-issue').disabled = !ranges.some(range => range.start > frame);
     const row = rowAt(frame);
+    showTimelineReview(row);
     updateHeadButtons(row);
     window.ResultPlayer.frame(row,frame);
     el('quality-open').disabled=!row;
@@ -323,8 +394,12 @@ window.StudioResults = (() => {
       const name = document.createElement('span');
       name.textContent = metric === 'area_um2' && unverified && !legacy ? '本帧轮廓面积' : label;
       const number = document.createElement('strong'); number.textContent = available ? value.toLocaleString('zh-CN', {maximumFractionDigits:metric==='midbody_abs_curvature_per_um'?6:2}) : '—';
-      const suffix = document.createElement('small'); suffix.textContent = pixel ? unit.replace('μm','px') : unit;
-      card.append(name, number, suffix); el(['volume_um3','mean_width_um','body_extension','midbody_abs_curvature_per_um','length_width_ratio','speed_bl_s'].includes(metric)?'studio-extra-metrics':'studio-metric-cards').append(card);
+      card.append(name, number);
+      if (available && unit) {
+        const suffix = document.createElement('small'); suffix.textContent = pixel ? unit.replace('μm','px') : unit;
+        card.append(suffix);
+      }
+      el(['volume_um3','mean_width_um','body_extension','midbody_abs_curvature_per_um','length_width_ratio','speed_bl_s'].includes(metric)?'studio-extra-metrics':'studio-metric-cards').append(card);
     }
     el('tracklet-metrics').hidden = row.tracklet_status !== 'stable_anonymous';
     text('tracklet-length', Number.isFinite(row.tracklet_length_px) ? row.tracklet_length_px.toFixed(2) : '—');
@@ -571,6 +646,7 @@ window.StudioResults = (() => {
     if(el('quality-dialog').open)el('quality-dialog').close();
     if(el('identity-dialog').open)el('identity-dialog').close();
     el('quality-open').disabled=true;
+    el('timeline-review').hidden=true;
     timeline = null; pending = null; position = 0; ranges = [];headAnchors={};
     el('head-anchor-list').replaceChildren();
     renderStaged();updateHeadButtons();
@@ -679,7 +755,11 @@ window.StudioResults = (() => {
     if(latest?.sample!==data.sample)requestedFrame=null;
     latest = data;
     if (data.status !== 'complete') {
-      if (key) { key = ''; revision++; controller?.abort(); timeline = null; updateHeadButtons(); showEvents(null); video.pause(); }
+      if (key) {
+        key=''; revision++; controller?.abort(); timeline=null;
+        el('timeline-review').hidden=true; el('result-quality-track').replaceChildren();
+        updateHeadButtons(); showEvents(null); video.pause();
+      }
       return;
     }
     const nextKey = JSON.stringify([data.sample, data.artifacts, !!data.summaryOnly, !!data.read_only, data.group]);

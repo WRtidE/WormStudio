@@ -29,6 +29,26 @@ test('tree edits keep pending uploads and uploads registered during a tree reque
  assert.equal(c.files.length,2);assert.equal(c.files[1],pending);assert.equal(c.selectedId,'registered');
 });
 
+test('confirming stop targets the task shown when the dialog opened',async()=>{
+ const nodes=new Map(),requests=[];
+ const $=selector=>{
+  if(!nodes.has(selector))nodes.set(selector,{showModal(){this.open=true;},close(){this.open=false;}});
+  return nodes.get(selector);
+ };
+ let release;
+ const c=vm.createContext({$,progress:{video_name:'第一段.mp4',run_id:'first'},window:{WorkspaceActions:{
+  run(path,body){requests.push([path,body.run_id]);return new Promise(resolve=>{release=resolve;});}
+ }}});
+ vm.runInContext(studioPart("  $('#cancel-run').onclick", "  $('#open-help').onclick"),c);
+ $('#cancel-run').onclick();assert.equal($('#cancel-dialog').open,true);
+ $('#cancel-dialog').close();assert.deepEqual(requests,[]);
+ $('#cancel-run').onclick();c.progress={video_name:'第二段.mp4',run_id:'next'};
+ const pending=$('#confirm-cancel-run').onclick();
+ assert.deepEqual(requests,[['/api/cancel','first']]);
+ assert.equal($('#cancel-dialog').open,false);assert.equal($('#cancel-run').disabled,true);
+ release();await pending;assert.equal($('#cancel-run').disabled,false);
+});
+
 test('a saved video starts and progress refreshes while the next upload is pending',async()=>{
  const nodes=new Map(),requests=[],uploads=[],ready={status:'ready',batch:{running:false},token:'token'};
  const $=id=>{
@@ -125,8 +145,26 @@ function fixture(filter='video'){
  const mutations=[];let tree;
  tree=context.window.LibraryTree.create({getState:()=>state,mutate:async body=>{mutations.push(body);state.folders.find(f=>f.id===body.id).collapsed=body.collapsed;tree.render();},select(){},stageVideos(){},importFolder(){},importFiles(){},dropFiles(){},icon:()=>new Element('svg'),status(){},isBusy:()=>false});
  function rows(){const out=new Map();const visit=e=>{if(e.dataset.node)out.set(e.dataset.node,e.children[0]);for(const c of e.children)visit(c)};visit(get('file-list'));return out;}
- tree.render();return{tree,state,mutations,rows};
+ tree.render();return{tree,state,mutations,rows,document};
 }
+test('history arriving after library restore updates the current preview and opens its result',async()=>{
+ const {document}=fixture(), $=selector=>document.getElementById(selector.slice(1));
+ const item={id:'saved',kind:'video',path:'experiment.mp4'}, calls=[];
+ const context=vm.createContext({document,$,files:[item],runs:[],selected:()=>item,busy:false,
+  WorkspaceLinks:require('../web/workspace-links.js'),window:{WorkspaceActions:{async run(path,body){calls.push([path,body.sample]);}}},
+  prepareToLeave(){},openSavedResult(){},editAnnotationSetup(){},refreshSession(){},renderFiles(){},renderResultNavigation(){}});
+ vm.runInContext(studioPart('  function renderLinkedRuns()', '  async function editAnnotationSetup(')+
+  studioPart('  window.StudioWorkspace={', '  async function start(item'),context);
+ const refresh=runs=>context.window.StudioWorkspace.updateRuns(runs);
+ refresh([]);const empty=$('#media-description').textContent;
+ refresh([{video:'experiment.mp4',sample:'first',complete:true,updated:1}]);
+ assert.notEqual($('#media-description').textContent,empty);
+ const entry=$('#selected-runs').children[0];await entry.children.at(-1).onclick();
+ assert.deepEqual(calls,[['/api/open-run','first']]);
+ item.path='another.mp4';context.renderLinkedRuns();
+ assert.equal($('#media-description').textContent,empty);
+});
+
 for(const filter of ['all','video','other'])test(`folder click collapses and reopens under ${filter} filter`,async()=>{
  const f=fixture(filter);assert.equal(f.rows().get('root').getAttribute('aria-expanded'),'true');
  f.rows().get('root').onclick({});await Promise.resolve();assert.equal(f.rows().get('root').getAttribute('aria-expanded'),'false');assert.equal(f.rows().has('sub'),false);

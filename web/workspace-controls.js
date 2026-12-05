@@ -103,6 +103,5 @@
   }
   window.WorkspaceActions={run:action,refresh};
   el('refresh-projects').onclick=refresh;
-  el('cancel-run').onclick=()=>action('/api/cancel').catch(e=>{el('status-text').textContent=e.message;});
   refresh();
 })();
