@@ -2,6 +2,8 @@
 (() => {
   const $ = selector => document.querySelector(selector);
   const $$ = selector => [...document.querySelectorAll(selector)];
+  for(const label of $$('[data-open-shortcut]'))label.textContent=window.WorkspacePlatform.openShortcut;
+  $('#path-value').placeholder=window.WorkspacePlatform.videoPathExample;
   const localFile = window.location.protocol === 'file:';
   const progressModule = localFile ? null : import('./progress-poll.js');
   const files = [], folders = [];
@@ -21,7 +23,7 @@
   let chamberRequestKey = '', chamberTableKey = '', chamberReports = {}, chamberReadFailed = false;
 
   let mode='phenotype', channelImports=Promise.resolve();
-  const channel=window.createChannelWorkspace({request:jsonRequest,getFiles:()=>files,openVideo:id=>selectFile(id),retryImport:item=>{queueImport(item);channel.batch.uploaded(item);},token:async()=>{
+  const channel=window.createChannelWorkspace({request:jsonRequest,feedback:(message,error)=>{if(mode==='channel')status(message,error);},getFiles:()=>files,openVideo:id=>selectFile(id),retryImport:item=>{queueImport(item);channel.batch.uploaded(item);},token:async()=>{
     if(!progress?.token)progress=await jsonRequest('/api/progress');
     return progress.token;
   }});
@@ -29,7 +31,7 @@
     if(!['phenotype','channel'].includes(next))return;
     const previousExample=examples[mode];
     const paired=next!==mode && previousExample && selectedId===previousExample ? examples[next] : null;
-    if(mode!==next && $('#status-text').classList.contains('session-error'))status('');
+    if(mode!==next)status(next==='channel'?'通道计数 · '+(selected()?.name||'请选择或导入视频'):'表征识别 · '+(selected()?.name||'工作台已就绪'));
     mode=next;document.body.dataset.mode=next;
     const counting=next==='channel';
     for(const button of $$('.task-modes button'))button.setAttribute('aria-pressed',String(button.dataset.mode===next));
@@ -315,12 +317,12 @@
     $('#status-text').classList.remove('session-error');
     $('#status-text').textContent = message;
     $('#status-text').style.color = error ? '#b17051' : '';
-    if (error && mode==='channel') { $('#count-message').textContent=message; $('#count-message').hidden=false; }
   }
   function renderFiles() {
     if(mode==='channel')channel.select(selected());
     const query = $('#file-search').value.trim().toLowerCase();
     const visible=explorer?.render() || {count:files.length,empty:!files.length};
+    document.body.classList.toggle('library-has-files',files.length>0);
     const list=$('#file-list');list.classList.toggle('is-empty',visible.empty);
     $('#library-empty').hidden=view==='evaluation'||!visible.empty;
     $('#clear-file-filter').hidden=!files.length&&!folders.length || (!query&&filter==='all');
@@ -483,7 +485,7 @@
     $('#history-context').hidden=!(next==='results' && savedView);
     if(savedView)$('#history-context span').textContent='历史任务 '+savedView.sample+' · 只读';
     view = next;
-    if (next === 'progress' && progress?.status === 'running') status('');
+    if (mode==='phenotype' && next === 'progress' && progress?.status === 'running') status('');
     renderResultNavigation();
     document.body.dataset.workspaceView = next;
     $$('[data-view]').forEach(button => {
@@ -846,10 +848,11 @@
       appliedPoll=request;
       if (data.unchanged) return;
       AnalysisPresentation.notifyCompletion(progress,data,window);
+      const sessionStatus=(message,error)=>{if(mode==='phenotype')status(message,error);};
       const previousStatus = progress?.status;
       if($('#status-text').classList.contains('session-error') && (previousStatus!==data.status || progress.sample!==data.sample))status('');
       const batchEnded=!!progress?.batch?.running && !data.batch?.running;
-      if (!connected && view === 'progress') status('');
+      if (!connected && view === 'progress') sessionStatus('');
       progress = data; connected = true;
       if(setupSession && (data.sample!==setupSession.sample || data.status!=='preparing'))setupSession=null;
       window.EvaluationUI?.setToken(data.token);
@@ -871,7 +874,7 @@
         if (analysisId || AnalysisPresentation.awaitingDispatch(data)) {
           showView(AnalysisPresentation.sessionView(data));
         }
-        if (view !== 'progress') status(analysisId ? '已恢复当前分析会话' : '工作台已就绪 · 导入视频即可开始');
+        if (view !== 'progress') sessionStatus(analysisId ? '已恢复当前分析会话' : '工作台已就绪 · 导入视频即可开始');
       }
       if (previousStatus !== data.status || batchEnded) {
         if(data.status==='complete')window.WorkspaceActions?.refresh();
@@ -879,22 +882,22 @@
         // Once this analysis finishes, show its total metrics. Keep batch work in place.
         const finishedChambers=!data.batch?.running && !AnalysisPresentation.awaitingDispatch(data) && ['complete','cancelled','failed'].includes(data.status) && ResultNavigation.group(data).some(i=>i.status==='complete');
         if((AnalysisPresentation.totalsReady(data) || finishedChambers) && ['annotation','progress'].includes(view)) {
-          showView('results');status(finishedChambers?'已显示本批次结果':'分析完成 · 已显示线虫指标');
+          showView('results');sessionStatus(finishedChambers?'已显示本批次结果':'分析完成 · 已显示线虫指标');
         }
-        if (data.status === 'ready' && !data.batch?.running && view === 'annotation') { showView('preview'); preview(selected()); status('标注已加入队列，可继续标定下一个视频'); }
+        if (data.status === 'ready' && !data.batch?.running && view === 'annotation') { showView('preview'); preview(selected()); sessionStatus('标注已加入队列，可继续标定下一个视频'); }
         if ((data.status === 'running'||data.batch?.running) && view === 'annotation') showView('progress');
         if (data.status === 'failed' || data.status === 'cancelled') {
           if (view === 'annotation') showView('progress');
-          if(view==='progress'){status(AnalysisPresentation.error(data.error) || '处理已停止，请查看处理进度。', true);$('#status-text').classList.add('session-error');}
-        } else if (data.status === 'complete' && !data.batch?.running && view !== 'progress') status('分析完成 · 可查看逐帧指标并导出结果');
+          if(mode==='phenotype' && view==='progress'){status(AnalysisPresentation.error(data.error) || '处理已停止，请查看处理进度。', true);$('#status-text').classList.add('session-error');}
+        } else if (data.status === 'complete' && !data.batch?.running && view !== 'progress') sessionStatus('分析完成 · 可查看逐帧指标并导出结果');
       }
       if (data.status === 'preparing' && !data.batch?.running && ['annotation','progress'].includes(view))
-        status(data.annotation_active && view==='annotation'?'正在标注 · 草稿自动保存到本机':data.detail||'正在准备任务');
+        sessionStatus(data.annotation_active && view==='annotation'?'正在标注 · 草稿自动保存到本机':data.detail||'正在准备任务');
       if (data.status === 'running') {
         const speed=AnalysisPresentation.stageRate(data.stages?.[data.active]);
-        status([`正在处理 ${data.video_name}`,speed].filter(Boolean).join(' · '));
+        sessionStatus([`正在处理 ${data.video_name}`,speed].filter(Boolean).join(' · '));
       }
-      if(AnalysisPresentation.awaitingDispatch(data))status(data.batch.dispatch_error,true);
+      if(AnalysisPresentation.awaitingDispatch(data))sessionStatus(data.batch.dispatch_error,true);
       renderActions();
     } catch {
       if(busy || revision!==resultRevision || request<appliedPoll)return;
@@ -936,7 +939,7 @@
     isBusy:()=>organizing||folderImport,
     importFiles:parent=>{pickingParent=parent;$('#files-input').click();},importFolder:parent=>{pickingParent=parent;$('#folder-input').click();},dropFiles:droppedFiles});
   $('#files-input').onchange = $('#folder-input').onchange = pickedFiles;
-  ['#import-files', '#welcome-import', '#drop-area'].forEach(selector => $(selector).onclick = () => {pickingParent=explorer.destination;$('#files-input').click();});
+  ['#import-files', '#welcome-import'].forEach(selector => $(selector).onclick = () => {pickingParent=explorer.destination;$('#files-input').click();});
   $('#import-folder').onclick = () => {pickingParent=explorer.destination;$('#folder-input').click();};
   $('#clear-file-filter').onclick=()=>{ $('#file-search').value=''; filter='all'; $$('[data-filter]').forEach(button=>{const active=button.dataset.filter==='all';button.classList.toggle('active',active);button.setAttribute('aria-pressed',String(active));}); renderFiles(); $('#file-search').focus(); };
   $('#file-search').oninput = () => { renderFiles(); window.EvaluationUI?.filter($('#file-search').value); };
@@ -1022,6 +1025,13 @@
   const restoreSidebar=()=>collapse(narrowWorkspace.matches || layoutStore.read('studio:sidebar').collapsed===true);
   layoutStore.subscribe(restoreSidebar);restoreSidebar();
   narrowWorkspace.addEventListener('change', restoreSidebar);
+  const drawerBounds=new ResizeObserver(()=>{
+    if(!narrowWorkspace.matches)return;
+    const tabs=mode==='channel'?$('.count-tabs'):$('.workspace-tabs');
+    document.body.style.setProperty('--drawer-top',Math.max($('.workspace-header').getBoundingClientRect().bottom,tabs.getBoundingClientRect().bottom)+'px');
+    document.body.style.setProperty('--drawer-bottom',$('.workspace-status').offsetHeight+'px');
+  });
+  for(const selector of ['.workspace-header','.workspace-tabs','.count-tabs','.workspace-status'])drawerBounds.observe($(selector));
   document.addEventListener('keydown', event => {
     if(mode==='channel')return;
     const {key, target} = event;

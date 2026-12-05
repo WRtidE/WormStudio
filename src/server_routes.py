@@ -798,6 +798,7 @@ def create_server(annotation=None, progress=None, *, root=PROJECT_ROOT, annotati
         static = {
             '/wormstudio-icon.png': 'wormstudio-icon.png',
             '/studio': 'studio.html',
+            '/src/platforms/workspace-ui.js': Path(__file__).with_name('platforms')/'workspace-ui.js',
             '/studio.css': 'studio.css',
             '/studio-clean.css': 'studio-clean.css',
             '/channel-counts.css': 'channel-counts.css',

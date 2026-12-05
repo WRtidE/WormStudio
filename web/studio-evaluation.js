@@ -3,7 +3,7 @@ window.EvaluationUI = (() => {
   // File previews have no backend or saved annotation session.
   if (window.location.protocol === 'file:') return null;
   const el = id => document.getElementById(id), canvas = el('eval-canvas'), ctx = canvas.getContext('2d');
-  let catalog=null, taskId='', session=null, frames={}, frameIndex=0, objectId='', mode='mask', pending=[], history=[];
+  let catalog=null, loadingCatalog=false, taskId='', session=null, frames={}, frameIndex=0, objectId='', mode='mask', pending=[], history=[];
   let image=null, imageVersion=0, requestVersion=0, dirty=false, saving=false, token='', revision=null, query='', started=0, elapsed=0;
   let loadedAuthor='', loadedRole='', comparisons=[];
   const frame = () => session && frames[session.task.frames[frameIndex]];
@@ -33,7 +33,7 @@ window.EvaluationUI = (() => {
   function discard(){return !dirty || window.confirm('当前任务有未保存修改。确定放弃这些修改并加载其他记录？');}
   async function chooseTask(id){
     if(saving || !discard())return;
-    taskId=id;dirty=false;session=null;frames={};image=null;pending=[];imageVersion++;requestVersion++;
+    taskId=id;el('eval-load').disabled=false;dirty=false;session=null;frames={};image=null;pending=[];imageVersion++;requestVersion++;
     el('eval-editor').hidden=true;el('eval-save').disabled=el('eval-submit').disabled=true;draw();renderTasks();
     const task=catalog.tasks.find(t=>t.task_id===id);el('eval-title').textContent=task.name;
     localStorage.setItem('wormstudio-eval-task',id);
@@ -186,10 +186,19 @@ window.EvaluationUI = (() => {
   el('eval-author').value=localStorage.getItem('wormstudio-eval-author')||'';
   el('eval-role').value=localStorage.getItem('wormstudio-eval-role')||'annotator_a';
   return {filter(value){query=value.trim().toLowerCase();renderTasks();},setToken(value){token=value;},async setVisible(value){
-    if(!value)return;fit();if(catalog)return;
-    try{catalog=await request('/api/evaluation/catalog');const c=catalog.counts;
+    if(!value)return;fit();if(catalog?.tasks.length || loadingCatalog)return;
+    loadingCatalog=true;
+    try{catalog=await request('/api/evaluation/catalog');renderTasks();
+      if(!catalog.tasks.length){
+        const message=catalog.message||'当前评测清单中没有任务。';
+        el('eval-dataset-status').textContent=message;el('eval-frame-label').textContent='暂无评测任务';status(message);return;
+      }
+      el('eval-role').disabled=el('eval-author').disabled=false;
+      el('eval-frame-label').textContent='请从文件栏选择评测任务';status('选择任务后可加载本人记录。');
+      const c=catalog.counts;
       el('eval-dataset-status').textContent=`${catalog.dataset} · 开发 ${c.development||0} / 验证 ${c.validation||0} / 留出 ${c.test||0} / 待划分 ${c.pending||0}。任务仅用于独立标注，待划分材料不进入试点评测。`;
-      renderTasks();const last=localStorage.getItem('wormstudio-eval-task');if(catalog.tasks.some(t=>t.task_id===last))await chooseTask(last);
+      const last=localStorage.getItem('wormstudio-eval-task');if(catalog.tasks.some(t=>t.task_id===last))await chooseTask(last);
     }catch(error){status(error.message,true);el('eval-dataset-status').textContent='评测任务暂不可用；其他工作台功能仍可使用。';}
+    finally{loadingCatalog=false;}
   }};
 })();

@@ -8,13 +8,17 @@ from evaluation_annotations import DatasetStore, RevisionConflict
 from resource_paths import PROJECT_ROOT
 
 
+class NoEvaluationDataset(ValueError):
+    """An optional evaluation workspace has not been configured."""
+
+
 def store(server):
     if getattr(server, 'evaluation_store', None) is None:
         setting = PROJECT_ROOT/'config/evaluation_dataset.json'
         configured = os.environ.get('WORMSTUDIO_EVALUATION_DATASET')
         if not configured and setting.is_file():
             configured = json.loads(setting.read_text(encoding='utf-8'))['dataset']
-        if not configured: raise ValueError('尚未配置评测任务。请先建立数据盘点、划分和任务清单。')
+        if not configured: raise NoEvaluationDataset('尚未配置评测任务。请先建立数据盘点、划分和任务清单。')
         path = Path(configured)
         try:
             server.evaluation_store = DatasetStore(path if path.is_absolute() else PROJECT_ROOT/path)
@@ -28,7 +32,7 @@ def get(handler):
     try:
         dataset = store(handler.server)
         if route.path == '/api/evaluation/catalog':
-            handler.respond(200, dataset.catalog())
+            handler.respond(200, dict(configured=True, **dataset.catalog()))
         elif route.path == '/api/evaluation/task':
             handler.respond(200, dataset.load(query.get('task',[''])[0], query.get('role',[''])[0], query.get('annotator',[''])[0]))
         elif route.path == '/api/evaluation/frame':
@@ -36,6 +40,11 @@ def get(handler):
             handler.respond(200, content, 'image/jpeg')
         else:
             handler.respond(404, dict(error='未知评测接口'))
+    except NoEvaluationDataset as exc:
+        if route.path == '/api/evaluation/catalog':
+            handler.respond(200, dict(configured=False, tasks=[], message=str(exc)))
+        else:
+            handler.respond(409, dict(error=str(exc)))
     except (OSError, ValueError, KeyError, TypeError) as exc:
         handler.respond(409, dict(error=str(exc)))
 

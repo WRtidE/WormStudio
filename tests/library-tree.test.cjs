@@ -85,6 +85,13 @@ test('a saved video starts and progress refreshes while the next upload is pendi
  assert.equal($('#status-text').classList.contains('session-error'),false);
  c.view='preview';
  assert.equal($('#cancel-run').hidden,true);
+ c.mode='channel';$('#status-text').textContent='计数状态';
+ c.serverState={...ready,status:'running'};await run('poll()');
+ assert.equal($('#status-text').textContent,'计数状态');
+ c.serverState={...ready,status:'failed',error:'unrelated phenotype failure'};await run('poll()');
+ assert.equal($('#status-text').textContent,'计数状态');
+ assert.equal($('#status-text').classList.contains('session-error'),false);
+ c.mode='phenotype';c.serverState=ready;await run('poll()');
  const file=c.files[0];await run('start(selected(), selected().path)');
  assert.equal(c.view,'annotation');
  uploads[1].reject(Error('disk full'));await batch;

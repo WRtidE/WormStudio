@@ -160,6 +160,77 @@ window.StudioResults = (() => {
     seek(task[side],true);
     if(task.action==='confirm_head'||task.action==='inspect_anchors')el('head-correction').open=true;
   };
+  const headReasons={tracked_endpoint_order:'沿同一条虫的中线匹配传递定向',endpoint_order_unanchored:'当前片段无法接回已知头端，可在清晰帧重新点选',endpoint_anchor_conflict:'头部锚点与几何对应有冲突，需复核',taper_seed_initialization:'起始清晰帧按尖锐程度初始化，此后保持骨架点序',initial_taper_insufficient:'起始清晰帧的尖锐程度差异不足',initial_taper_conflict:'起始清晰帧的形状判断不一致',manual_seed_propagated:'沿短缺口骨架关联继承人工种子方向，仍为未确认候选',temporal_orientation_conflict:'局部方向与连续块分歧，按骨架关联保留端点身份',temporal_orientation_reference:'短缺口两侧骨架匹配，沿连续块方向跟踪',relative_endpoint_bending:'端部相对中体的摆动差异',appearance_and_seed_evidence:'灰度外观与片段初始定向一致',appearance_temporal_reference:'同身份段的灰度外观时序匹配',appearance_motion_conflict:'外观与初始定向冲突',endpoint_taper:'两端渐细程度的连续帧投票',taper_and_motion_agree:'两端形状与运动投票一致',twardis_endpoint_motion:'两端运动差异',shape_motion_conflict:'形状与运动证据冲突',conflicting_shape_votes:'形状投票不一致',insufficient_window:'连续可靠帧不足',insufficient_motion_evidence:'两端差异不足',conflicting_motion_votes:'运动投票不一致',posture_unreliable:'当前姿态不可靠',endpoints_too_close:'两端过近',manual_anchor:'当前连续片段已有人工锚点',manual_anchor_conflict:'同一片段锚点冲突',manual_point_not_near_endpoint:'锚点未匹配可靠端点',automatic_detection_disabled:'自动检测已关闭',manual_anchor_unreliable:'锚点所在帧姿态不可靠'};
+  headReasons.candidate_motion_conflict='前后追踪支持不同方向，当前显示前向候选';
+  const decisions={seed_continuous:'初始标注后暂定连续',auto_reassociated:'源图多帧匹配通过，自动关联',ambiguous:'图像证据存在歧义',unresolved:'尚未关联',human_same:'人工确认同一条虫',human_different:'人工确认不同目标',human_unknown:'人工记录无法判断',stale_review:'前序关联已变化，此复核需重新核对'};
+  const linkReasons={initial_provisional_continuity:'沿初始标注暂定连续',insufficient_evidence:'关联证据不足',reference_fragment_changed:'前序参照片段已改变',explicit_fragment_review:'已记录人工复核',short_fragment:'片段过短',previous_human_split_or_unknown:'前一片段的人工复核为不同目标或无法判断',no_accepted_reference:'缺少可用的前序参照',automatic_multiobject_association_disabled:'多目标场景须人工复核片段关联',gap_too_long:'两段间隔过长',image_evidence_passed:'源图匹配检查通过',image_evidence_conflict:'源图匹配检查存在冲突'};
+  const evidenceLabels={...decisions,simple:'无分支中线',clear_observation:'清晰观测',short_observation:'短段观测',native_observation_recovery:'原分辨率恢复',confirmed_by_user_point:'人工标记头端',unconfirmed_A_B_endpoints:'A/B 端点待定',unconfirmed_taper_candidate:'端部形状候选',
+    unconfirmed_appearance_candidate:'外观候选',unconfirmed_relative_motion_candidate:'端部相对运动候选',unconfirmed_temporal_candidate:'连续帧候选',unconfirmed_twardis_motion_candidate:'端部运动候选',
+    'decoded tracking input; no automatic corruption detector':'来自已解码的跟踪输入，未执行独立损坏检测',
+    'legacy CSV; dimensions not independently assessed':'旧结果未独立评估此项',
+    'Initial seed + provisional SAM2 continuity':'依据初始标注与跟踪连续性暂定',
+    'SAM2 seed + continuity guards; not independent biological truth':'依据初始标注与连续性检查暂定',
+    'No guard sidecar; single-object continuity only':'缺少独立质量记录，仅有单目标连续性信息',
+    'Legacy multi-object identity not assessed':'旧多目标结果未评估个体身份',
+    'User selected pixel units; no physical calibration':'用户选择像素单位',
+    'Click-detected scale bar':'单击识别视频标尺','User-selected two-point scale bar':'手动选取标尺两端',
+    'User-entered scale':'用户填写比例','User override':'用户指定比例','user-config':'任务配置提供比例',
+    'PPT pillar diameter 80 um / median equivalent diameter of cached AMG circles':'按假定的 80 μm 柱径估算'};
+  const readable=value=>evidenceLabels[value] || (typeof value==='string' && /[\u3400-\u9fff]/.test(value)?value:null);
+  const numeric=(value,unit='')=>Number.isFinite(value)?value.toLocaleString('zh-CN',{maximumSignificantDigits:5})+unit:null;
+  function fact(list,label,value){
+    if(value==null || value==='')return;
+    const key=document.createElement('dt'),entry=document.createElement('dd');
+    key.textContent=label;entry.textContent=value;list.append(key,entry);
+  }
+  function reviewFacts(list,review){
+    fact(list,'复核人',review?.reviewer);fact(list,'复核说明',review?.evidence);
+  }
+  function dimensionFacts(list,data){
+    if(typeof data==='string'){fact(list,'记录依据',readable(data));return;}
+    if(!data)return;
+    fact(list,'记录来源',readable(data.source));
+    fact(list,'事件帧',numeric(data.event_frame));fact(list,'记录帧',numeric(data.frame));
+    fact(list,'轮廓面积',numeric(data.area_px,' px²'));
+    if(Array.isArray(data.contact_ids))fact(list,'接触个体',data.contact_ids.join('、')||'无');
+    for(const [field,label] of [['fragmented','掩膜碎裂'],['boundary_truncated','边界截断']])
+      if(typeof data[field]==='boolean')fact(list,label,data[field]?'是':'否');
+    fact(list,'中线形态',readable(data.topology));fact(list,'选用的候选',readable(data.candidate));
+    if(Number.isFinite(data.inside_fraction))fact(list,'中线位于掩膜内的比例',numeric(data.inside_fraction*100,'%'));
+    fact(list,'头端判断',readable(data.method));fact(list,'证据评分',numeric(data.score));
+    fact(list,'片段编号',data.link_id ?? data.segment);fact(list,'质心移动速率',numeric(data.centroid_step_speed_px_s,' px/s'));
+    fact(list,'像素比例',numeric(data.um_per_px,' μm/px'));fact(list,'参考柱数',numeric(data.pillar_count));
+    fact(list,'参考柱中位直径',numeric(data.median_diameter_px,' px'));
+    reviewFacts(list,data.review || data);
+  }
+  function renderQuality(row){
+    const cards=el('result-dimensions');cards.replaceChildren();
+    text('quality-context',`线虫 ${worm} · 第 ${position} 帧`);
+    for(const [name,label] of Object.entries(dimensions)){
+      const q=row.quality?.dimensions[name],card=document.createElement('section');
+      card.className='evidence-card';
+      const heading=document.createElement('h3');heading.textContent=label+' · '+(statuses[q?.status]||'未评估');
+      const list=document.createElement('dl');list.className='evidence-facts';
+      const why=(q?.reason||'').split(';').filter(Boolean).map(code=>reasons[code]||headReasons[code]||readable(code)||'其他判断依据见原始记录');
+      fact(list,'判断依据',why.join('；'));
+      let data=q?.evidence;
+      if(typeof data==='string' && data.trimStart().startsWith('{')){
+        try{data=JSON.parse(data);}catch{/* Keep the original historical record available below. */}
+      }
+      dimensionFacts(list,data);
+      if(!list.childElementCount)fact(list,'证据',data?'详见原始诊断数据':'未记录');
+      card.append(heading,list);
+      if(q?.evidence!=null && q.evidence!==''){
+        const raw=document.createElement('details'),summary=document.createElement('summary'),pre=document.createElement('pre');
+        raw.className='raw-diagnostics';summary.textContent='原始诊断数据';
+        pre.textContent=typeof data==='object'?JSON.stringify(data,null,2):String(data);
+        raw.append(summary,pre);card.append(raw);
+      }
+      cards.append(card);
+    }
+  }
+  el('quality-open').onclick=()=>{video.pause();renderQuality(rowAt(position));el('quality-dialog').showModal();};
+  el('quality-close').onclick=()=>el('quality-dialog').close();
   function draw(frame, force = false) {
     if (!timeline) return false;
     frame = Math.max(0, Math.min(timeline.frame_count - 1, frame));
@@ -175,7 +246,8 @@ window.StudioResults = (() => {
     const row = rowAt(frame);
     updateHeadButtons(row);
     window.ResultPlayer.frame(row,frame);
-    if (!row) return true;
+    el('quality-open').disabled=!row;
+    if (!row){el('result-dimensions').replaceChildren();text('quality-context',`线虫 ${worm} · 第 ${position} 帧无质量记录`);return true;}
     const contactDirection=row.head_reason==='two_sided_contact_orientation';
     const labels=row.endpoint_labels || ['A','B'];
     const neutral = labels[0] === 'A';
@@ -186,8 +258,6 @@ window.StudioResults = (() => {
     el('head-b').textContent=row.head_confirmed?'纠正：T 端才是头':`选择 ${labels[1]} 端为头`;
     const angleNote={section_fit:' · 头颈角经当帧轮廓与邻帧核验',review_geometry:' · 头颈角待复核'};
     text('result-head-status',row.head_status+(angleNote[row.head_angle_method]||''));
-    const headReasons={tracked_endpoint_order:'沿同一条虫的中线匹配传递定向',endpoint_order_unanchored:'当前片段无法接回已知头端，可在清晰帧重新点选',endpoint_anchor_conflict:'头部锚点与几何对应有冲突，需复核',taper_seed_initialization:'起始清晰帧按尖锐程度初始化，此后保持骨架点序',initial_taper_insufficient:'起始清晰帧的尖锐程度差异不足',initial_taper_conflict:'起始清晰帧的形状判断不一致',manual_seed_propagated:'沿短缺口骨架关联继承人工种子方向，仍为未确认候选',temporal_orientation_conflict:'局部方向与连续块分歧，按骨架关联保留端点身份',temporal_orientation_reference:'短缺口两侧骨架匹配，沿连续块方向跟踪',relative_endpoint_bending:'端部相对中体的摆动差异',appearance_and_seed_evidence:'灰度外观与片段初始定向一致',appearance_temporal_reference:'同身份段的灰度外观时序匹配',appearance_motion_conflict:'外观与初始定向冲突',endpoint_taper:'两端渐细程度的连续帧投票',taper_and_motion_agree:'两端形状与运动投票一致',twardis_endpoint_motion:'两端运动差异',shape_motion_conflict:'形状与运动证据冲突',conflicting_shape_votes:'形状投票不一致',insufficient_window:'连续可靠帧不足',insufficient_motion_evidence:'两端差异不足',conflicting_motion_votes:'运动投票不一致',posture_unreliable:'当前姿态不可靠',endpoints_too_close:'两端过近',manual_anchor:'当前连续片段已有人工锚点',manual_anchor_conflict:'同一片段锚点冲突',manual_point_not_near_endpoint:'锚点未匹配可靠端点',automatic_detection_disabled:'自动检测已关闭',manual_anchor_unreliable:'锚点所在帧姿态不可靠'};
-    headReasons.candidate_motion_conflict='前后追踪支持不同方向，当前显示前向候选';
     headReasons.bidirectional_tip_candidate='前后追踪支持同一端点顺序';
     headReasons.local_taper_consensus='本片段多帧端部形态一致，已独立恢复候选头尾';
     headReasons.trajectory_block_orientation='用相邻片段的端部轨迹接回头尾顺序';
@@ -259,22 +329,7 @@ window.StudioResults = (() => {
     el('tracklet-metrics').hidden = row.tracklet_status !== 'stable_anonymous';
     text('tracklet-length', Number.isFinite(row.tracklet_length_px) ? row.tracklet_length_px.toFixed(2) : '—');
     text('tracklet-speed', Number.isFinite(row.tracklet_speed_px_s) ? row.tracklet_speed_px_s.toFixed(2) : '—');
-    // Keep expanded evidence open while stepping through the same worm.
-    const open = new Set([...el('result-dimensions').querySelectorAll('details[open]')].map(item => item.dataset.dimension));
-    el('result-dimensions').replaceChildren();
-    for (const [name, label] of Object.entries(dimensions)) {
-      const q = row.quality?.dimensions[name];
-      const details = document.createElement('details'); details.dataset.dimension = name;
-      details.open = open.has(name); details.className = needsReview(row, name) ? 'needs-review' : '';
-      const summary = document.createElement('summary'), title = document.createElement('span'), state = document.createElement('b');
-      title.textContent = label; state.textContent = statuses[q?.status] || q?.status || '未记录';
-      summary.append(title, state);
-      const note = document.createElement('p'); note.textContent = translate(q?.reason) || '本项通过当前规则。';
-      const evidence = document.createElement('pre');
-      try { evidence.textContent = AnalysisPresentation.text(JSON.stringify(JSON.parse(q?.evidence), null, 2)); }
-      catch { evidence.textContent = AnalysisPresentation.text(q?.evidence || '没有记录证据。'); }
-      details.append(summary, note, evidence); el('result-dimensions').append(details);
-    }
+    if(el('quality-dialog').open)renderQuality(row);
     return true;
   }
   function artifactUrl(data, key, inline=false) {
@@ -388,16 +443,28 @@ window.StudioResults = (() => {
   }
   function identitySelect(){
     identityEdge=identityReport.edges.find(e=>e.id===el('identity-edge').value);if(!identityEdge)return;
-    const e=identityEdge,labels={seed_continuous:'初始标注后暂定连续',auto_reassociated:'源图多帧匹配通过，自动关联',ambiguous:'图像证据存在歧义',unresolved:'尚未关联',human_same:'人工确认同一条虫',human_different:'人工确认不同目标',human_unknown:'人工记录无法判断',stale_review:'前序关联已变化，此复核需重新核对'};
-    text('identity-edge-state',`${labels[e.decision]||e.decision} · 第 ${e.start_frame}–${e.end_frame} 帧 · ${e.reason}`);
-    text('identity-evidence',JSON.stringify({reference:[e.reference_start_frame,e.reference_end_frame],decision:e.decision,reason:e.reason,checks:e.evidence?.checks,image_evidence:e.evidence,review:e.review,rules:identityReport.rules},null,2));
+    const e=identityEdge,list=el('identity-facts');list.replaceChildren();
+    el('identity-evidence').parentElement.open=false;
+    text('identity-edge-state',`${decisions[e.decision]||'关联状态未评估'} · 第 ${e.start_frame}–${e.end_frame} 帧`);
+    fact(list,'参照片段',`第 ${e.reference_start_frame}–${e.reference_end_frame} 帧`);
+    if(e.human_confirmed)fact(list,'身份复核','人工已确认连续');
+    fact(list,'判断依据',linkReasons[e.reason]||readable(e.reason)||'详见原始诊断数据');
+    const checks={area_match:'面积',width_match:'体宽',appearance_match:'外观',position_match:'位置',unique_redetection:'唯一目标',background_consistent:'背景一致性'};
+    for(const [passed,label] of [[false,'未通过检查'],[true,'已通过检查']]){
+      const names=Object.keys(checks).filter(key=>e.evidence?.checks?.[key]===passed);
+      fact(list,label,names.map(key=>checks[key]).join('、'));
+    }
+    for(const [key,label,unit] of [['area_ratio','面积比',''],['width_ratio','体宽比',''],['appearance_distance','外观距离',''],['centroid_step_px','质心位移',' px'],['unique_frames','唯一检出帧数',' 帧'],['background_shift_px','背景位移',' px']])
+      fact(list,label,numeric(e.evidence?.[key],unit));
+    reviewFacts(list,e.review);
+    el('identity-evidence').textContent=JSON.stringify({...e,rules:identityReport.rules},null,2);
     el('identity-undo').disabled=!e.review;el('identity-offset').value=0;
     text('identity-message','');identityPair();
   }
   el('identity-open').onclick=()=>{
     el('identity-edge').replaceChildren();
     for(const e of identityReport.edges.filter(e=>e.worm_id===worm&&e.reference_end_frame!==null)) {
-      const option=document.createElement('option');option.value=e.id;option.textContent=`第 ${e.start_frame}–${e.end_frame} 帧 · ${e.accepted?'已关联':'待关联'}`;el('identity-edge').append(option);
+      const option=document.createElement('option');option.value=e.id;option.textContent=`第 ${e.start_frame}–${e.end_frame} 帧 · ${decisions[e.decision]||'待复核'}`;el('identity-edge').append(option);
     }
     const current=identityReport.edges.find(e=>e.worm_id===worm&&e.start_frame<=position&&e.end_frame>=position&&e.reference_end_frame!==null);
     if(current)el('identity-edge').value=current.id;identitySelect();el('identity-dialog').showModal();
@@ -501,6 +568,9 @@ window.StudioResults = (() => {
   async function load(data) {
     const version = ++revision; controller?.abort(); controller = new AbortController();
     const activeController = controller;
+    if(el('quality-dialog').open)el('quality-dialog').close();
+    if(el('identity-dialog').open)el('identity-dialog').close();
+    el('quality-open').disabled=true;
     timeline = null; pending = null; position = 0; ranges = [];headAnchors={};
     el('head-anchor-list').replaceChildren();
     renderStaged();updateHeadButtons();

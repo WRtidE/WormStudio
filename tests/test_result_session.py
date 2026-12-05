@@ -17,7 +17,7 @@ import urllib.request
 import cv2
 import numpy as np
 import manual_worm_annotation as manual
-from pipeline_progress import PipelineProgress, summarize_quality
+from pipeline_progress import PHASE_LABELS, PipelineProgress, summarize_quality
 from run_storage import preserve_run, input_identity
 from worm_pipeline import compatible_identity
 
@@ -471,7 +471,7 @@ class ResultSessionTests(unittest.TestCase):
         base=self.root/'outputs'/'saved';folder=base/'phenotypes-centerlines-body-sequence'
         folder.mkdir(parents=True)
         (folder/'summary.json').write_text(json.dumps({'worms':[{'frames':6}], 'fps':12}),encoding='utf-8')
-        (base/'pipeline-state.json').write_text(json.dumps({'stages':{'metrics':{'status':'complete'}}}),encoding='utf-8')
+        (base/'pipeline-state.json').write_text(json.dumps({'stages':{k:{'status':'complete'} for k in ('metrics','export')}}),encoding='utf-8')
         config=dict(sample='saved',video=str(self.video),centerline_method='body_sequence')
         record=base/'pipeline-progress.json'
         cases=[({'sample':'saved','status':'complete','elapsed_seconds':125.5,'finished_at':123456,'device':'saved GPU'},125.5),
@@ -488,6 +488,8 @@ class ResultSessionTests(unittest.TestCase):
                 with patch('workspace_sessions.load_config',return_value=(base,config)):
                     reopen(self.progress,self.root,'saved')
                 result=self.progress.snapshot()
+                self.assertEqual([(s['phase'],s['label']) for s in result['stages']],
+                                 [(k,PHASE_LABELS[k]) for k in ('metrics','export')])
                 self.assertTrue(result['history_reopened'])
                 self.assertEqual(result['elapsed_seconds'],expected)
                 self.assertIsNone(result['preview_run'])

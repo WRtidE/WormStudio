@@ -148,8 +148,20 @@ class EvaluationTests(unittest.TestCase):
             self.assertEqual(error.exception.code,403)
             req=urllib.request.Request(base+'/api/evaluation/save',data=payload,headers={'X-Annotation-Token':progress.token,'Content-Type':'application/json'})
             with urllib.request.urlopen(req) as response:self.assertEqual(response.status,200)
+            with urllib.request.urlopen(base+'/api/evaluation/catalog') as response:
+                self.assertTrue(json.load(response)['configured'])
             server.evaluation_store=None
+            with patch('evaluation_http.PROJECT_ROOT',self.root), patch.dict('os.environ',{'WORMSTUDIO_EVALUATION_DATASET':''}):
+                with urllib.request.urlopen(base+'/api/evaluation/catalog') as response:
+                    catalog=json.load(response)
+                    self.assertEqual(response.status,200)
+                    self.assertFalse(catalog['configured'])
+                    self.assertEqual(catalog['tasks'],[])
+                    self.assertTrue(catalog['message'])
+                with self.assertRaises(urllib.error.HTTPError) as error: urllib.request.urlopen(base+'/api/evaluation/task?task=x')
+                self.assertEqual(error.exception.code,409)
             with patch.dict('os.environ',{'WORMSTUDIO_EVALUATION_DATASET':str(self.root/'missing')}):
-                with self.assertRaises(urllib.error.HTTPError):urllib.request.urlopen(base+'/api/evaluation/catalog')
+                with self.assertRaises(urllib.error.HTTPError) as error:urllib.request.urlopen(base+'/api/evaluation/catalog')
+                self.assertEqual(error.exception.code,409)
                 with urllib.request.urlopen(base+'/api/progress') as response:self.assertEqual(response.status,200)
         finally:progress.close()

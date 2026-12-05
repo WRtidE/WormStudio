@@ -78,7 +78,7 @@ function bindChannelDivider(panel, direction, isOpen, setOpen) {
   restore();
 }
 
-window.createChannelWorkspace = function ({request, token, openVideo, getFiles, retryImport}) {
+window.createChannelWorkspace = function ({request, token, openVideo, getFiles, retryImport, feedback}) {
   const el = id => document.getElementById(id);
   const tabs = [...document.querySelectorAll('[data-count-tab]')];
   const svg = el('count-view'), bars = el('cross-chart');
@@ -189,9 +189,12 @@ window.createChannelWorkspace = function ({request, token, openVideo, getFiles, 
     player.timer=setTimeout(()=>playLive(player),0);
   }
 
-  function notice(id, text) {
-    el(id).textContent = text || '';
-    el(id).hidden = !text;
+  function channelStatus(){return '通道计数 · '+(states[task?.status] || file?.name || '请选择或导入视频');}
+  function notice(id, text, error=false) {
+    const node=el(id),previous=node.textContent;
+    node.textContent = text || '';
+    node.hidden = !text;
+    if(id==='count-message' && previous!==node.textContent)feedback(text || channelStatus(),error);
   }
   async function post(id, action, details) {
     const key = await token();
@@ -201,7 +204,7 @@ window.createChannelWorkspace = function ({request, token, openVideo, getFiles, 
   function saveDraft() {
     const version = generation, id = file.id, settings = {...draft};
     writes = writes.catch(() => {}).then(() => post(id, 'draft', {settings}));
-    writes.catch(error => { if (generation === version) notice('count-message', error.message); });
+    writes.catch(error => { if (generation === version) notice('count-message', error.message,true); });
   }
 
   function svgItem(parent, tag, attrs, text) {
@@ -386,7 +389,7 @@ window.createChannelWorkspace = function ({request, token, openVideo, getFiles, 
       if (page==='setup') notice('count-message',gridNotice(photo));
     } catch (error) {
       if (version !== setupRevision) return;
-      setupError = error.message;
+      setupError = error.message;notice('count-message',setupError,true);
     }
     render();
   }
@@ -473,7 +476,7 @@ window.createChannelWorkspace = function ({request, token, openVideo, getFiles, 
     for (const tab of tabs) {
       const name=tab.dataset.countTab;
       tab.disabled=!draft || pending || (name==='result' && task?.status!=='complete') || (name==='count' && !task);
-      if (name===page) tab.setAttribute('aria-current','page'); else tab.removeAttribute('aria-current');
+      if (name===page && !tab.disabled) tab.setAttribute('aria-current','page'); else tab.removeAttribute('aria-current');
     }
     renderReview(result ? task : null, file, highlighted);
     el('count-layout').hidden=!draft || result;
@@ -528,7 +531,7 @@ window.createChannelWorkspace = function ({request, token, openVideo, getFiles, 
   function changePage(next) {
     if (next === page) return;
     page=next;
-    notice('count-message',page==='setup'?gridNotice(setupPhoto):task?.error || task?.warning);
+    notice('count-message',page==='setup'?gridNotice(setupPhoto):task?.error || task?.warning,!!task?.error);
     if (page==='setup' && !setupPhoto && file.available) void loadSetup(); else render();
   }
   function chooseRun(id, channel=null) {
@@ -546,11 +549,13 @@ window.createChannelWorkspace = function ({request, token, openVideo, getFiles, 
       if(selectedChannel!=null)highlighted=selectedChannel;
       else if (task?.id!==data.task?.id) highlighted=null;
       if(task && task.id===data.task?.id && task.status!=='complete' && data.task.status==='complete')void refreshComparison();
+      const statusChanged=initial || data.task?.status!==task?.status;
       task=data.task; activeRun=data.active_run;
+      if(statusChanged)feedback(channelStatus());
       if (!draft) { draft=data.draft; channelInput.value=draft.num_channels; }
       if (initial) page=!run && batch.isEditing(file.id)?'setup':task?.status==='complete'?'result':task?'count':'setup';
       else if (page==='count' && task?.status==='complete' && !live) page='result';
-      if (page!=='setup' || initial) notice('count-message',page==='setup'?'':task?.error || task?.warning);
+      if (page!=='setup' || initial) notice('count-message',page==='setup'?'':task?.error || task?.warning,!!task?.error);
       if (history.join()!==data.history.join()) {
         history=data.history;
         el('channel-history-list').replaceChildren(...history.map(id=>{
@@ -572,9 +577,10 @@ window.createChannelWorkspace = function ({request, token, openVideo, getFiles, 
     } catch (error) {
       if (version!==refreshRevision) return;
       if (!draft) {
+        feedback(error.message,true);
         el('count-empty-label').textContent=error.message;
         el('count-retry').hidden=false;
-      } else notice('count-message',error.message);
+      } else notice('count-message',error.message,true);
       if (activeRun) timer=setTimeout(refresh,1500);
     }
   }
@@ -596,11 +602,11 @@ window.createChannelWorkspace = function ({request, token, openVideo, getFiles, 
       }
       if (task?.id!==data.task.id) highlighted=null;
       if (name==='start') newPreviewRun=data.task.id;
-      task=data.task; run=task.id; page='count';
+      task=data.task; run=task.id; page='count';feedback(channelStatus());
       await refresh();
     } catch (error) {
       if (version===generation) {
-        notice('count-message',error.message);
+        notice('count-message',error.message,true);
         if (activeRun) timer=setTimeout(refresh,1500);
       }
     } finally {
@@ -645,7 +651,7 @@ window.createChannelWorkspace = function ({request, token, openVideo, getFiles, 
       el('channel-history-list').replaceChildren(); el('channel-history').hidden=true;
       el('channel-name').textContent=file?.name||'工作台';
       const video=file?.kind==='video' && file.path;
-      notice('count-message','');
+      feedback(channelStatus());notice('count-message','');
       el('count-empty-label').textContent=video?'读取计数记录…':file?.persisting?'正在保存视频':file ? '当前文件不能用于计数，请选择或导入视频。' : '从左侧选择视频，或导入要计数的视频。';
       el('count-retry').hidden=true;
       render();

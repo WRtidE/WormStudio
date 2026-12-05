@@ -19,9 +19,10 @@
 <symbol id="i-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 1 1 3 2.5c-.5.2-.5 1-.5 1.5M12 17h.01"/></symbol>
 </defs></svg>
 <aside id="library" class="library" aria-label="项目文件">
+  <div class="library-scroll">
   <div class="brand-row"><a class="brand" href="/studio"><img class="brand-mark" src="./wormstudio-icon.png" alt=""><span>Worm Studio<small>线虫分析工作台</small></span></a><button id="collapse-sidebar" class="icon-button" title="收起文件栏" aria-label="收起文件栏"><svg><use href="#i-panel"/></svg></button></div>
   <nav class="task-modes" aria-label="分析功能"><button type="button" data-mode="channel"><svg viewBox="0 0 24 24"><rect x="2" y="3" width="4" height="18" rx="1"/><rect x="10" y="3" width="4" height="18" rx="1"/><rect x="18" y="3" width="4" height="18" rx="1"/></svg>通道计数</button><button type="button" data-mode="phenotype" aria-pressed="true"><svg viewBox="0 0 24 24"><path d="M2 16c3-10 6-13 11-8 3 3 6 3 9-2-1 8-6 10-11 6-4-3-5 1-7 5z"/></svg>表征识别</button></nav>
-  <div class="library-import"><button id="import-files" class="import-button"><svg><use href="#i-plus"/></svg>导入文件<span>Ctrl O</span></button><button id="import-folder" class="icon-button" aria-label="导入文件夹" title="导入文件夹（保留层级）"><svg><use href="#i-folder"/></svg></button></div>
+  <div class="library-import"><button id="import-files" class="import-button"><svg><use href="#i-plus"/></svg>导入文件<span data-open-shortcut></span></button><button id="import-folder" class="icon-button" aria-label="导入文件夹" title="导入文件夹（保留层级）"><svg><use href="#i-folder"/></svg></button></div>
 
   <p id="library-error" class="library-error" role="alert" hidden></p>
   <div class="explorer-heading"><button id="workspace-home" title="工作区根目录 · 拖到这里移出文件夹"><strong>文件</strong><span id="file-total">0</span></button><div class="explorer-actions"><button id="new-folder" class="icon-button" aria-label="新建文件夹" title="新建文件夹"><svg><use href="#i-folder-plus"/></svg></button><button id="workspace-options" class="icon-button" aria-label="工作区菜单" aria-expanded="false" aria-controls="workspace-menu"><svg><use href="#i-more"/></svg></button></div></div>
@@ -34,12 +35,13 @@
   <template id="history-row-template"><div class="history-row"><button type="button" class="history-delete">删除</button><div class="history-face"></div></div></template>
   <details id="channel-history" hidden><summary>计数记录</summary><div id="channel-history-list"></div></details>
   <details id="saved-projects"><summary>历史任务</summary><div class="history-content"><div id="target-video-list"></div><div id="saved-batches"></div><div id="saved-run-list"></div><button id="refresh-projects" class="plain-button">刷新任务列表</button></div></details>
+  </div>
   <div class="library-bottom"><button id="current-analysis" class="plain-button" hidden><span class="status-dot"></span>返回当前分析<svg><use href="#i-arrow"/></svg></button><div id="layout-feedback" class="layout-feedback" role="status" hidden><span></span><button type="button">重试</button></div><div class="local-footer"><span class="status-dot"></span><span id="connection-label">正在连接本地服务</span></div></div>
 </aside>
 <main class="main-workspace">
   <header class="workspace-header"><div class="breadcrumbs"><button id="expand-sidebar" class="icon-button" title="展开文件栏" aria-label="展开文件栏" hidden><svg><use href="#i-panel"/></svg></button><span id="mode-crumb">表征识别</span><span class="slash">/</span><strong id="channel-name" hidden></strong><strong id="current-name">工作台</strong></div><div class="header-right"><button id="open-settings" class="small-button" hidden aria-label="设置"><svg aria-hidden="true"><use href="#i-sliders"/></svg>设置</button><button id="focus-canvas" class="small-button" aria-pressed="false" hidden>专注画面</button><button id="cancel-run" class="small-button" hidden>取消当前处理</button><span id="session-badge" class="session-badge">本地工作区</span></div></header>
   <section id="channel-workspace" hidden aria-label="通道计数">
-    <nav class="count-tabs" aria-label="通道计数步骤"><button data-count-tab="setup" aria-current="page" disabled>通道设置</button><button data-count-tab="count" disabled>计数进度</button><button data-count-tab="result" disabled>结果复核</button></nav>
+    <nav class="count-tabs" aria-label="通道计数步骤"><button data-count-tab="setup" disabled>通道设置</button><button data-count-tab="count" disabled>计数进度</button><button data-count-tab="result" disabled>结果复核</button></nav>
     <section id="count-batch" aria-label="批量计数">
       <div class="count-batch-bar">
         <div class="count-batch-caption" role="status"><strong id="count-batch-title">批量计数</strong><span id="count-batch-summary"></span><span id="count-batch-filename"></span></div>
@@ -60,7 +62,7 @@
     </section>
     <div id="count-batch-divider" class="count-divider" role="separator" tabindex="0" aria-orientation="horizontal" aria-label="调整批量队列高度" aria-controls="count-batch" aria-valuenow="0" title="上下拖动调整队列高度 · 双击恢复默认"></div>
     <div id="count-message" role="status" hidden></div>
-    <div id="count-empty"><span id="count-empty-label" role="status">从左侧选择视频，或导入要计数的视频。</span><button id="count-import" class="primary">导入视频</button><button id="count-retry" class="small-button" hidden>重试</button></div>
+    <div id="count-empty"><span id="count-empty-label" role="status">从左侧选择视频，或导入要计数的视频。</span><button id="count-import" class="primary">导入文件</button><button id="count-retry" class="small-button" hidden>重试</button></div>
     <div id="count-work" hidden>
       <section id="count-distribution" class="cross-panel" aria-label="通道分布" hidden>
         <div class="cross-heading"><h2>通道分布</h2><span class="cross-total"><span id="count-scope"></span> <b id="cross-total"></b> 次越线</span>
@@ -126,8 +128,8 @@
       <div id="welcome" class="welcome">
         <img class="welcome-icon" src="./wormstudio-icon.png" alt="">
         <h1>从一段视频开始</h1>
-        <button id="welcome-import" class="primary"><svg><use href="#i-plus"/></svg>导入实验文件</button>
-        <button id="drop-area" class="drop-area">支持拖入多个视频，依次标定</button>
+        <button id="welcome-import" class="primary"><svg><use href="#i-plus"/></svg>导入文件</button>
+        <p class="drop-help">可将多个视频拖入工作台，再按顺序逐个标定。</p>
       </div>
       <div id="media-workspace" class="media-workspace" hidden><div class="media-toolbar"><span><svg><use href="#i-video"/></svg><b id="media-kind">视频预览</b></span><span id="media-resolution">原始画面</span></div><div id="media-stage" class="media-stage"><video id="source-video" controls playsinline preload="metadata" hidden></video><img id="source-image" alt="所选实验图片" hidden><pre id="source-text" hidden></pre><div id="unavailable-preview" class="unavailable-preview" hidden><svg><use href="#i-file"/></svg><p id="unavailable-message"></p></div></div><div class="media-caption"><span id="media-description">原始文件 · 尚未进行处理</span><span id="media-size"></span></div></div>
       <div id="drop-overlay" class="drop-overlay" hidden><svg><use href="#i-upload"/></svg><strong>松开鼠标，将文件加入工作区</strong></div>
@@ -236,13 +238,18 @@
           <label>片段 <select id="identity-edge" class="result-select"></select></label><p id="identity-edge-state"></p>
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px"><figure style="margin:0"><figcaption id="identity-before-label"></figcaption><img id="identity-before-image" alt="关联前原图与轮廓" style="width:100%"></figure><figure style="margin:0"><figcaption id="identity-after-label"></figcaption><img id="identity-after-image" alt="关联后原图与轮廓" style="width:100%"></figure></div>
           <div style="display:flex;gap:14px;align-items:center;margin:14px 0"><button id="identity-play" class="small-button">同步播放</button><label>片段内帧 <input id="identity-offset" type="range" min="0" max="3" value="0"></label></div>
-          <details><summary>查看关联依据与失败项</summary><pre id="identity-evidence" style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:260px;overflow:auto"></pre></details>
+          <dl id="identity-facts" class="evidence-facts"></dl>
+          <details class="raw-diagnostics"><summary>原始诊断数据</summary><pre id="identity-evidence"></pre></details>
           <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:14px"><button id="identity-same" class="small-button">同一条虫</button><button id="identity-different" class="small-button">不同目标</button><button id="identity-unknown" class="small-button">无法判断</button><button id="identity-undo" class="small-button" disabled>撤销此片段复核</button></div><p id="identity-message" role="status"></p><p>提交或撤销会创建新结果，并自动记录本机用户。身份关联成功后，速度和头摆仍按连续有效区间计算。</p>
         </dialog>
         <details class="identity-card"><summary>全片可用性分解</summary><p id="result-review-summary"></p><p id="result-gate-audit"></p><div id="result-gate-triggers"></div></details>
 
 
-        <details class="quality-evidence"><summary>全部质量检查与证据</summary><div id="result-dimensions" class="result-dimensions"></div></details>
+        <button id="quality-open" class="small-button" disabled>全部质量检查与证据</button>
+        <dialog id="quality-dialog" class="evidence-dialog" aria-labelledby="quality-title">
+          <div class="dialog-header"><h2 id="quality-title">全部质量检查与证据</h2><button id="quality-close" class="small-button">关闭</button></div>
+          <p id="quality-context"></p><div id="result-dimensions" class="result-dimensions"></div>
+        </dialog>
 
       </div>
 
@@ -264,9 +271,9 @@
     <aside class="inspector eval-inspector" aria-label="人工标注工具">
       <div class="inspector-heading"><svg><use href="#i-sliders"/></svg><h2>独立人工标注</h2><span id="eval-role-badge">草稿</span></div>
       <div class="inspector-content">
-        <label class="eval-label" for="eval-author">标注者署名</label><input id="eval-author" class="eval-input" placeholder="填写真实署名" autocomplete="off">
-        <label class="eval-label" for="eval-role">标注角色</label><select id="eval-role" class="eval-input"><option value="annotator_a">标注者 A</option><option value="annotator_b">标注者 B（独立）</option><option value="adjudicator">第三人裁决</option></select>
-        <button id="eval-load" class="small-button eval-full">加载本人记录</button>
+        <label class="eval-label" for="eval-author">标注者署名</label><input id="eval-author" disabled class="eval-input" placeholder="填写真实署名" autocomplete="off">
+        <label class="eval-label" for="eval-role">标注角色</label><select id="eval-role" disabled class="eval-input"><option value="annotator_a">标注者 A</option><option value="annotator_b">标注者 B（独立）</option><option value="adjudicator">第三人裁决</option></select>
+        <button id="eval-load" disabled class="small-button eval-full">加载本人记录</button>
         <div id="eval-editor" hidden>
           <div class="panel-divider"></div><label class="eval-label" for="eval-source">源帧状态</label><select id="eval-source" class="eval-input"><option value="unknown">尚未判断</option><option value="usable">可观察</option><option value="corrupt">损坏，无法标注</option></select>
           <div class="eval-object-row"><label for="eval-object">当前目标</label><button id="eval-add-object" class="small-button">＋ 添加</button></div><select id="eval-object" class="eval-input" aria-label="当前标注目标"></select>
@@ -287,7 +294,7 @@
 <input id="files-input" type="file" multiple accept=".mp4,.avi,.mov,.mkv,.m4v,.mpg,.mpeg,.wmv,.webm,.png,.jpg,.jpeg,.gif,.webp,.bmp,.tif,.tiff,.csv,.json,.txt" hidden><input id="folder-input" type="file" webkitdirectory multiple hidden>
 <div id="tree-menu" class="tree-menu" role="menu" aria-label="文件管理" hidden></div>
 <dialog id="tree-dialog"><form id="tree-form"><div class="dialog-header"><h2 id="tree-dialog-title">新建文件夹</h2><button type="button" class="icon-button" data-close="tree-dialog" aria-label="关闭">×</button></div><p id="tree-dialog-description"></p><div id="tree-name-field"><label for="tree-name">名称</label><input id="tree-name" maxlength="120" required autocomplete="off"></div><p id="tree-error" class="error-text" role="alert" hidden></p><div class="dialog-actions"><button type="button" class="small-button" data-close="tree-dialog">取消</button><button id="tree-submit" class="primary" type="submit">保存</button></div></form></dialog>
-<dialog id="path-dialog"><form id="path-form"><div class="dialog-header"><h2>打开本机视频</h2><button type="button" class="icon-button" data-close="path-dialog" aria-label="关闭">×</button></div><p>输入完整路径，直接读取原始视频，无需复制文件。</p><label for="path-value">视频完整路径</label><input id="path-value" placeholder="C:\实验数据\video.mp4" required autocomplete="off"><p id="path-error" class="error-text" role="alert" hidden></p><div class="dialog-actions"><button type="button" class="small-button" data-close="path-dialog">取消</button><button class="primary" type="submit"><span id="path-submit-label">打开并标注</span><svg><use href="#i-arrow"/></svg></button></div></form></dialog>
-<dialog id="help-dialog"><div class="dialog-header"><h2>在一个工作台完成分析</h2><button class="icon-button" data-close="help-dialog" aria-label="关闭">×</button></div><ol class="help-list"><li><b>启动工作台</b><p>Mac 双击 WormStudio.app，Windows 双击 start.bat。使用源码时运行 python studio.py。</p></li><li><b>导入素材</b><p>左侧支持多选文件、选择文件夹或拖放；文件夹按原层级显示。点击文件栏的新建文件夹图标可整理素材，拖动条目可排序或移入文件夹，右键或行末菜单可重命名、上移、下移和移除。移除仅影响工作区列表，保留磁盘文件与结果。视频可进入分析流程，图片与数据文件可预览。通过文件选择器导入的素材会复制到本机工作区，刷新和重启后自动恢复。大视频可通过完整路径打开，直接关联原文件；移动原文件后需要重新打开其路径。</p></li><li><b>在右侧完成标注</b><p>多个视频导入后，检查顺序并点击“按顺序标注”。确认最后一个视频后开始顺序处理。先选择像素单位或填写真实标定，再逐条点选线虫并确认掩膜，最后确认标注并开始分析。草稿自动保存，下次打开同一视频的同一帧时会恢复。</p></li><li><b>调整画面与工具</b><p>宽窗口可拖动面板标题和边缘调整位置、大小；窄窗口在视频下方切换工具。右上角“专注画面”可暂时隐藏工具，文件栏顶部“⋯ → 恢复默认布局”可重置。布局保存在本机，重启后恢复。</p></li><li><b>暂停与修改掩膜</b><p>“暂停画面”仅暂停预览，后台计算继续。暂停后选择“停止计算并修正此帧”并确认，程序会停止当前计算，打开该帧；保存修正后另存新结果并重新计算，原结果保留。</p></li><li><b>查看结果与评测</b><p>保存标注后自动处理，切换到分析结果可查看视频、逐帧指标及下载文件。独立人工标注请使用文件栏顶部“⋯ → 评测标注”。当前任务结束后可开始下一个视频。</p></li></ol><p class="help-shortcuts"><kbd>Ctrl O</kbd> 导入文件 <kbd>/</kbd> 搜索文件 <kbd>Esc</kbd> 关闭弹窗</p></dialog>
-<script src="./analysis-presentation.js"></script><script src="./result-viewport.js"></script><script src="./result-player.js"></script><script src="./phenotype-results.js"></script><script src="./result-events.js"></script><script src="./studio-results.js"></script><script src="./studio-evaluation.js"></script><script src="./workspace-links.js"></script><script src="./library-tree.js"></script><script src="./result-navigation.js"></script><script src="./channel-review.js"></script><script src="./channel-comparison.js"></script><script src="./channel-batch.js"></script><script src="./channel-counts.js"></script><script src="./studio.js"></script>
+<dialog id="path-dialog"><form id="path-form"><div class="dialog-header"><h2>打开本机视频</h2><button type="button" class="icon-button" data-close="path-dialog" aria-label="关闭">×</button></div><p>输入完整路径，直接读取原始视频，无需复制文件。</p><label for="path-value">视频完整路径</label><input id="path-value" placeholder="输入本机视频的完整路径" required autocomplete="off"><p id="path-error" class="error-text" role="alert" hidden></p><div class="dialog-actions"><button type="button" class="small-button" data-close="path-dialog">取消</button><button class="primary" type="submit"><span id="path-submit-label">打开并标注</span><svg><use href="#i-arrow"/></svg></button></div></form></dialog>
+<dialog id="help-dialog"><div class="dialog-header"><h2>在一个工作台完成分析</h2><button class="icon-button" data-close="help-dialog" aria-label="关闭">×</button></div><ol class="help-list"><li><b>启动工作台</b><p>Mac 双击 WormStudio.app，Windows 双击 start.bat。使用源码时运行 python studio.py。</p></li><li><b>导入素材</b><p>左侧支持多选文件、选择文件夹或拖放；文件夹按原层级显示。点击文件栏的新建文件夹图标可整理素材，拖动条目可排序或移入文件夹，右键或行末菜单可重命名、上移、下移和移除。移除仅影响工作区列表，保留磁盘文件与结果。视频可进入分析流程，图片与数据文件可预览。通过文件选择器导入的素材会复制到本机工作区，刷新和重启后自动恢复。大视频可通过完整路径打开，直接关联原文件；移动原文件后需要重新打开其路径。</p></li><li><b>在右侧完成标注</b><p>多个视频导入后，检查顺序并点击“按顺序标注”。确认最后一个视频后开始顺序处理。先选择像素单位或填写真实标定，再逐条点选线虫并确认掩膜，最后确认标注并开始分析。草稿自动保存，下次打开同一视频的同一帧时会恢复。</p></li><li><b>调整画面与工具</b><p>宽窗口可拖动面板标题和边缘调整位置、大小；窄窗口在视频下方切换工具。右上角“专注画面”可暂时隐藏工具，文件栏顶部“⋯ → 恢复默认布局”可重置。布局保存在本机，重启后恢复。</p></li><li><b>暂停与修改掩膜</b><p>选择“修正此帧掩膜”会暂停预览。确认后进入修正；保存修正后另存新结果并重新计算，原结果保留。</p></li><li><b>查看结果与评测</b><p>保存标注后自动处理，切换到分析结果可查看视频、逐帧指标及下载文件。独立人工标注请使用文件栏顶部“⋯ → 评测标注”。当前任务结束后可开始下一个视频。</p></li></ol><p class="help-shortcuts"><kbd data-open-shortcut></kbd> 导入文件 <kbd>/</kbd> 搜索文件 <kbd>Esc</kbd> 关闭弹窗</p></dialog>
+<script src="./analysis-presentation.js"></script><script src="./result-viewport.js"></script><script src="./result-player.js"></script><script src="./phenotype-results.js"></script><script src="./result-events.js"></script><script src="./studio-results.js"></script><script src="./studio-evaluation.js"></script><script src="./workspace-links.js"></script><script src="./library-tree.js"></script><script src="./result-navigation.js"></script><script src="./channel-review.js"></script><script src="./channel-comparison.js"></script><script src="./channel-batch.js"></script><script src="./channel-counts.js"></script><script src="../src/platforms/workspace-ui.js"></script><script src="./studio.js"></script>
 <script src="/workspace-controls.js"></script></body></html>

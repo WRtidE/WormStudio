@@ -320,6 +320,7 @@ def archived_result(base, config, finished):
 
 
 def reopen(progress,root,sample,*,expected_run=None):
+    from pipeline_progress import PHASE_LABELS
     base,config=load_config(root,sample)
     from centerline_methods import display_method, method_source
     report=base/('phenotypes-'+method_source(config['centerline_method']))/'summary.json'
@@ -332,7 +333,7 @@ def reopen(progress,root,sample,*,expected_run=None):
     saved.update(frames=summary['worms'][0]['frames'],fps=summary['fps'],worm_count=len(summary['worms']),
         method=display_method(config['centerline_method'])['label'],output_dir=str(base),
         notice='已重新打开保存结果，未重新计算或改写历史文件。')
-    saved['stages']=[dict(name=k,phase=k,label=k,status='complete',fraction=1,seconds=v.get('seconds',0))
+    saved['stages']=[dict(name=k,phase=k,label=PHASE_LABELS[k],status='complete',fraction=1,seconds=v.get('seconds',0))
         for k,v in completed if k in ('metrics','export')]
     from result_overlay import OVERLAY_VERSION
     exported = any(k=='export' for k,_ in completed)
