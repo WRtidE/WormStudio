@@ -895,7 +895,7 @@
         sessionStatus(data.annotation_active && view==='annotation'?'正在标注 · 草稿自动保存到本机':data.detail||'正在准备任务');
       if (data.status === 'running') {
         const speed=AnalysisPresentation.stageRate(data.stages?.[data.active]);
-        sessionStatus([`正在处理 ${data.video_name}`,speed].filter(Boolean).join(' · '));
+        sessionStatus([`正在处理 ${data.video_name}`,data.device,speed].filter(Boolean).join(' · '));
       }
       if(AnalysisPresentation.awaitingDispatch(data))sessionStatus(data.batch.dispatch_error,true);
       renderActions();

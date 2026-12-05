@@ -108,7 +108,7 @@ class Annotation:
         self.token = secrets.token_urlsafe(24)
         self.done = threading.Event()
         self.result = None
-        self.model_size = input_model(settings,root=root)
+        self.model_size = input_model(settings)
         self.model = model_spec(self.model_size)
         self.local_predictor = None
         self.worker = None
@@ -122,7 +122,7 @@ class Annotation:
         settings = dict(sample=fresh_sample(video.stem, root/'outputs'), video=str(video.resolve()),
                         crop_xyxy=None, scale_um_per_px=None, measurement_mode='pixels', groups=[], review_intervals=[],
                         centerline_method=CURRENT_METHOD,
-                        sam2_model=single_worm_default(root), analysis_profile='current', head_detection=CURRENT_HEAD_DETECTION)
+                        sam2_model=single_worm_default(), analysis_profile='current', head_detection=CURRENT_HEAD_DETECTION)
         session = cls(settings, root=root, preview_seconds=preview_seconds)
         session.opened_new_video = True
         return session

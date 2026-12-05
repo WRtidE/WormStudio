@@ -154,17 +154,3 @@ test('workspace GPU progress counts transferred bytes and reuses a verified rele
   assert.ok(progress.some(p=>p.received===3 && p.total===total));
   assert.deepEqual(progress.at(-1),{received:total,total});
 });
-
-test('settings allows only a verified adapter and restores the previous selection on write failure',async()=>{
- const nodes=new Map();
- const el=id=>{if(!nodes.has(id))nodes.set(id,{hidden:true,options:[{},{}],setAttribute(){},removeAttribute(){},addEventListener(){}});return nodes.get(id);};
- let adapter='missing',selected='large',rejectWrite=false;
- const settings={gpuAvailable:async()=>false,state:async()=>({}),onGpuStatus(){},onOpenUpdates(){},onChange(){},
-  singleWormModel:async choice=>{if(rejectWrite)throw Error('changed');if(choice)selected=choice;return {adapter,selected,large_installed:true};}};
- vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../tools/electron/settings.js'),'utf8'),{document:{getElementById:el},window:{settings}});
- el('general-tab').onclick();await new Promise(resolve=>setImmediate(resolve));
- const picker=el('worm-model');assert.equal(picker.options[1].disabled,true);
- adapter='verified';el('general-tab').onclick();await new Promise(resolve=>setImmediate(resolve));assert.equal(picker.options[1].disabled,false);
- picker.value='sam2.1-large-worm-v1';rejectWrite=true;await picker.onchange();assert.equal(picker.value,'large');
- rejectWrite=false;picker.value='sam2.1-large-worm-v1';await picker.onchange();assert.equal(selected,picker.value);
-});

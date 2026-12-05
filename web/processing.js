@@ -45,6 +45,8 @@ function draw(data){
  $('#dispatch-failure').hidden=!dispatchError;
  if(dispatchError)$('#dispatch-error').textContent=AnalysisPresentation.error(dispatchError);
  text('#progress-title',dispatchError?'队列等待重试':prefix+title+(finished&&data.batch?.running?'，正在更新队列':''));
+ $('#task-device').hidden=!data.device;
+ text('#device',data.device);
  const scope=items.length<2?'总':current?.chamber_id!=null?'本槽':'本项';
  text('#percent-label',scope+'进度');text('#elapsed-label',scope+'耗时');
  const quality=data.quality,needsReview=quality?.needs_review>0;
@@ -65,7 +67,7 @@ function draw(data){
  text('#stage-elapsed',row ? `本步耗时 ${duration(row.seconds)}` : '');
  $('#task-bar').classList.toggle('indeterminate',!finished&&!row?.total);$('#task-bar i').style.width=finished?(data.status==='complete'?'100%':`${(row?.fraction||0)*100}%`):`${(row?.fraction||0)*100}%`;
  if(finished||row?.total)$('#task-bar').setAttribute('aria-valuenow',String(finished&&data.status==='complete'?100:Math.round((row?.fraction||0)*100)));else $('#task-bar').removeAttribute('aria-valuenow');
- text('#elapsed',duration(data.elapsed_seconds));text('#total-frames',data.frames||'—');text('#total-worms',data.worm_count||'—');text('#device',data.device||'—');text('#sample',data.sample||'—');text('#output-path',data.output_dir||(finished?'本次任务未建立输出目录':'正在准备输出目录'));
+ text('#elapsed',duration(data.elapsed_seconds));text('#total-frames',data.frames||'—');text('#total-worms',data.worm_count||'—');text('#sample',data.sample||'—');text('#output-path',data.output_dir||(finished?'本次任务未建立输出目录':'正在准备输出目录'));
  $('#error-card').hidden=!data.error;text('#error-text',AnalysisPresentation.error(data.error));
  text('#run-notice',data.notice||'');$('#run-notice').hidden=!data.notice||!!data.history_reopened;
  const done=sessionFinished(data);

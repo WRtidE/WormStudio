@@ -76,12 +76,14 @@ test('the progress page keeps polling across chamber handoffs, failures and a re
    const f=frames.shift();if(!f)throw Error('offline');
    const [status,id,states,dispatch_error]=f;
    const items=states.map((state,i)=>({chamber_id:23+i,sample:String(23+i),status:state,video_path:'222324.mp4'}));
-   last={status,sample:String(id),token:'session-token',stages:[],active:null,percent:0,batch:{running:!!frames.length&&!dispatch_error,dispatch_error,result_items:items},preview_run:status==='preparing'?null:'run-'+id};
+   const device=status==='preparing'?'':id===23?'CPU':'GPU · NVIDIA RTX';
+   last={status,device,sample:String(id),token:'session-token',stages:[],active:null,percent:0,batch:{running:!!frames.length&&!dispatch_error,dispatch_error,result_items:items},preview_run:status==='preparing'?null:'run-'+id};
    return {ok:true,json:async()=>last};
   }});
  const pollSource=fs.readFileSync(require.resolve('../web/progress-poll.js'),'utf8').replace('export async', 'async');
  const pageSource=fs.readFileSync(require.resolve('../web/processing.js'),'utf8').replace(/^import .*?;\s*/, '');
  await vm.runInContext(pollSource+'\n'+pageSource,ctx);
+ assert.equal(dom('#task-device').hidden,false);assert.equal(dom('#device').textContent,'CPU');
  async function tick(){const pending=[...timers].find(([,t])=>t.ms===1000);assert.ok(pending,'must still be polling');timers.delete(pending[0]);await pending[1].fn();}
  await tick();
  assert.equal(presentation.sessionView(last),'progress');
@@ -94,9 +96,11 @@ test('the progress page keeps polling across chamber handoffs, failures and a re
  assert.equal(dom('#dispatch-failure').hidden,true);
  await tick();assert.equal(dom('#offline-notice').hidden,false);
  await tick();assert.match(dom('#progress-title').textContent,/槽 24/);
+ assert.equal(dom('#task-device').hidden,true);assert.equal(dom('#device').textContent,'');
  assert.equal(dom('#offline-notice').hidden,true);
  await tick();assert.equal(dom('.processing-actions').hidden,true);
  await tick();assert.match(dom('#progress-title').textContent,/槽 25/);
+ assert.equal(dom('#task-device').hidden,false);assert.equal(dom('#device').textContent,'GPU · NVIDIA RTX');
  await tick();assert.equal(timers.size,0);
  assert.equal(dom('#result-card').hidden,false);
  assert.deepEqual(dom('#batch-progress-items').children.map(n=>n.dataset.status),['complete','failed','complete']);

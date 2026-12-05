@@ -405,7 +405,7 @@ def create_server(annotation=None, progress=None, *, root=PROJECT_ROOT, annotati
             # Dependency checks must not freeze mask editing.
             from sam2_models import availability, single_worm_default
             annotation = self.server.annotation
-            model = annotation.model_size if annotation else single_worm_default(root)
+            model = annotation.model_size if annotation else single_worm_default()
             probes = self.server.model_probes
             if (parse_qs(urlsplit(self.path).query).get('retry')==['1']
                     and not probes.get(model,{}).get('checking')):

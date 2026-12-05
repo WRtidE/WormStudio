@@ -263,8 +263,7 @@ class BatchTests(unittest.TestCase):
 
     def check_chamber_sequence(self, ordinary_last=False):
         from sam2_models import WORM21
-        (self.root/'config').mkdir()
-        (self.root/'config/single_worm_model.local.json').write_text(json.dumps({'sam2_model':WORM21}))
+        self.enterContext(patch('annotation_session.single_worm_default', return_value=WORM21))
         progress = PipelineProgress()
         progress.batch = self.queue
         progress.data['status'] = 'ready'

@@ -1,9 +1,9 @@
 """Shared SAM2 model selection for annotation, tracking and cache checks."""
 import hashlib
-import json
+from functools import lru_cache
 from importlib.util import find_spec
 
-from resource_paths import PROJECT_ROOT, sam2_checkpoint
+from resource_paths import sam2_checkpoint
 
 
 WORM21 = 'sam2.1-large-worm-v1'
@@ -27,40 +27,28 @@ def model_spec(size='large'):
                 checkpoint=f'sam2_hiera_{size}.pt')
 
 
-def single_worm_default(root=PROJECT_ROOT):
-    path = root / 'config/single_worm_model.local.json'
-    if not path.is_file():
-        return 'large'
-    settings = json.loads(path.read_text(encoding='utf-8-sig'))
-    model = settings.get('sam2_model') if isinstance(settings, dict) else None
-    if model not in ('large', WORM21):
-        raise ValueError(f'{path.name} 的 sam2_model 必须是 large 或 {WORM21}')
-    return model
+def _checkpoint_digest(path):
+    with path.open('rb') as stream:
+        return hashlib.file_digest(stream, 'sha256').hexdigest()
 
 
-def model_preference(selection=None, *, root=PROJECT_ROOT):
-    """Check the local adapter before offering or saving it as a new-task default."""
-    from run_storage import replace_bytes
-    if selection is not None and selection not in ('large', WORM21):
-        raise ValueError('不支持的单虫模型')
-    adapter = model_spec(WORM21)
+@lru_cache(maxsize=1)
+def _default_for_checkpoint(path, expected, file_version):
+    # Selection is frequent (one per video). Model loads always hash the file again.
+    return WORM21 if _checkpoint_digest(path) == expected else 'large'
+
+
+def single_worm_default():
+    spec = model_spec(WORM21)
+    path = checkpoint_path(spec)
     try:
-        checkpoint_path(adapter, verify=True)
-        status = 'verified'
+        stat = path.stat()
+        return _default_for_checkpoint(path, spec['sha256'], (stat.st_ino, stat.st_size, stat.st_mtime_ns))
     except FileNotFoundError:
-        status = 'missing'
-    except ValueError:
-        status = 'mismatch'
-    if selection is not None:
-        if selection == WORM21 and status != 'verified':
-            raise ValueError('适配权重缺失或未通过 SHA-256 校验')
-        path = root/'config/single_worm_model.local.json'
-        replace_bytes(path, (json.dumps(dict(sam2_model=selection)) + '\n').encode('utf-8'))
-    return dict(selected=single_worm_default(root), adapter=status,
-                large_installed=checkpoint_path(model_spec('large')).is_file())
+        return 'large'
 
 
-def input_model(config, path=None, *, root=PROJECT_ROOT):
+def input_model(config, path=None):
     """Resolve a new input once; snapshots without a model predate the adapter."""
     if 'sam2_model' in config:
         return config['sam2_model']
@@ -68,17 +56,15 @@ def input_model(config, path=None, *, root=PROJECT_ROOT):
         return 'large'
     if sum(len(g.get('worms', [])) for g in config.get('groups', [])) > 1:
         return 'large'
-    return single_worm_default(root)
+    return single_worm_default()
 
 
 def checkpoint_path(spec, *, verify=False):
     if 'sha256' not in spec:
         return sam2_checkpoint(spec['checkpoint'])
     path = sam2_checkpoint(spec['checkpoint'], override='WORMSTUDIO_SAM21_WORM_CHECKPOINT')
-    if verify:
-        with path.open('rb') as stream:
-            if hashlib.file_digest(stream, 'sha256').hexdigest() != spec['sha256']:
-                raise ValueError(f'{spec["label"]} 权重 SHA-256 不匹配：{path}')
+    if verify and _checkpoint_digest(path) != spec['sha256']:
+        raise ValueError(f'{spec["label"]} 权重 SHA-256 不匹配：{path}')
     return path
 
 
@@ -100,10 +86,3 @@ def tracking_model_matches(summary, size='large'):
             summary.get('sam2_model',size)==size and
             summary.get('model_config',spec['config'])==spec['config'] and
             summary.get('checkpoint',spec['checkpoint'])==spec['checkpoint'])
-
-
-if __name__ == '__main__':
-    import argparse
-    parser = argparse.ArgumentParser()
-    parser.add_argument('--select', choices=['large', WORM21])
-    print(json.dumps(model_preference(parser.parse_args().select)))

@@ -27,23 +27,6 @@ function bind(id, event, action) {
     catch { el('message').hidden = false; el('message').textContent = '操作失败，请重试'; }
   });
 }
-let checkingModel=false, currentModel=null;
-async function showModel(selection){
-  const picker=el('worm-model'),note=el('worm-model-status');
-  if(checkingModel)return;
-  checkingModel=true;picker.disabled=true;note.textContent='正在检查本地模型权重…';
-  try{
-    const result=await api.singleWormModel(selection);
-    currentModel=result.selected;picker.value=currentModel;
-    picker.options[1].disabled=result.adapter!=='verified';
-    const adapter={verified:'适配权重已通过 SHA-256 校验',missing:'未找到适配权重 sam2.1_hiera_large_worm_v1.pt',mismatch:'适配权重 SHA-256 不匹配'};
-    note.textContent=(result.large_installed?'标准权重已安装':'未找到标准权重')+'。'+adapter[result.adapter]+'。选择将用于新的单虫任务。';
-  }catch{
-    if(currentModel)picker.value=currentModel;
-    note.textContent='读取或保存模型设置失败，请检查本地权重和配置目录权限。';
-  }finally{checkingModel=false;picker.disabled=!currentModel;}
-}
-el('worm-model').onchange=()=>showModel(el('worm-model').value);
 let gpuAvailable = false;
 function checkOnOpen() {
   if (gpuAvailable && !el('general').hidden && el('gpu-status').hidden) void el('gpu').onclick();
@@ -55,10 +38,7 @@ for (const id of ['general','updates']) {
       if (pane === id) el(pane+'-tab').setAttribute('aria-current','page');
       else el(pane+'-tab').removeAttribute('aria-current');
     }
-    if (id === 'general') {
-      checkOnOpen();
-      void showModel();
-    }
+    if (id === 'general') checkOnOpen();
   };
 }
 bind('auto','change', () => api.auto(el('auto').checked));

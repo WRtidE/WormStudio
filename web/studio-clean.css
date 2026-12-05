@@ -571,7 +571,8 @@ body .panel-dock [data-floating-panel]>.floating-bar,body .panel-dock [data-floa
 .processing-page .processing-content { gap:8px; overflow:auto; }
 .processing-page .progress-overview { flex:none; padding:10px 12px; border:1px solid #e4ebe6; border-radius:8px; background:#fff; }
 .progress-overview-heading,.progress-overview-values,.current-stage-line { display:flex; align-items:center; gap:14px; }
-.progress-overview-heading { justify-content:space-between; }
+.progress-overview-heading { justify-content:space-between; flex-wrap:wrap; gap:4px 14px; }
+#task-device { color:#50685a; font-size:12px; }
 #batch-progress:not([hidden]) { display:flex; flex-wrap:wrap; align-items:baseline; gap:8px 18px; margin-bottom:12px; padding-bottom:10px; border-bottom:1px solid #e0e9e3; }
 #batch-progress-items { display:flex; flex-wrap:wrap; gap:6px 16px; list-style:none; margin:0; padding:0; }
 #batch-progress-items li { display:flex; gap:5px; align-items:baseline; }

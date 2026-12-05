@@ -17,20 +17,6 @@ from worm_pipeline import validate_config
 
 
 class ManualAnnotationTests(unittest.TestCase):
-    def test_installed_single_worm_preference_reaches_annotation_and_saved_task(self):
-        from sam2_models import WORM21, input_model
-        (self.root/'config').mkdir(exist_ok=True)
-        (self.root/'config/single_worm_model.local.json').write_text(json.dumps(dict(sam2_model=WORM21)))
-        annotation = manual.Annotation.from_video(Path(self.settings['video']),root=self.root)
-        state = annotation.initial_state()
-        self.assertEqual((state['sam2_model'],state['sam2_model_size']),(WORM21,'large'))
-        annotation = manual.Annotation(self.settings)
-        annotation.save(self.body)
-        self.assertEqual(annotation.previous()['sam2_model'],WORM21)
-        old = manual.Annotation(dict(self.settings,sam2_model='large'))
-        self.assertIsNone(old.previous())
-        self.assertEqual(input_model(dict(_resume_saved=True),root=self.root),'large')
-        self.assertEqual(input_model({'groups':[{'worms':[{},{}]}]},root=self.root),'large')
     def test_preview_timestamp_selects_the_displayed_variable_duration_frame(self):
         from annotation_session import preview_frame_at
         capture = MagicMock()
@@ -450,25 +436,34 @@ class ManualAnnotationTests(unittest.TestCase):
         finally:
             server.shutdown();server.server_close();thread.join()
 
-    def test_model_preference_rechecks_weight_before_write_and_preserves_open_session(self):
+    def test_new_single_worm_tasks_choose_verified_adapter_and_saved_tasks_keep_their_model(self):
         import hashlib
-        from sam2_models import WORM21, model_preference, model_spec
-        (self.root/'config').mkdir(exist_ok=True)
-        checkpoint=self.root/'adapter.pt'
-        spec=dict(model_spec(WORM21),sha256=hashlib.sha256(b'verified').hexdigest())
-        active=manual.Annotation.from_video(Path(self.settings['video']),root=self.root)
-        with patch.dict(os.environ,{'WORMSTUDIO_SAM21_WORM_CHECKPOINT':str(checkpoint)}), \
-                patch('sam2_models.model_spec',side_effect=lambda name:spec if name==WORM21 else model_spec(name)):
-            self.assertEqual(model_preference(root=self.root)['adapter'],'missing')
+        from sam2_models import WORM21, checkpoint_path, input_model, model_spec
+        checkpoint = self.root/'adapter.pt'
+        spec = dict(model_spec(WORM21), sha256=hashlib.sha256(b'verified').hexdigest())
+        (self.root/'config').mkdir()
+        (self.root/'config/single_worm_model.local.json').write_text('{"sam2_model":"large"}')
+        with patch.dict(os.environ, WORMSTUDIO_SAM21_WORM_CHECKPOINT=str(checkpoint)), \
+                patch('sam2_models.model_spec', side_effect=lambda name: spec if name == WORM21 else model_spec(name)):
+            video = Path(self.settings['video'])
+            original = manual.Annotation.from_video(video, root=self.root)
+            self.assertEqual(original.model_size, 'large')
             checkpoint.write_bytes(b'verified')
-            self.assertEqual(model_preference(WORM21,root=self.root)['selected'],WORM21)
-            self.assertEqual(active.model_size,'large')
-            self.assertEqual(manual.Annotation.from_video(Path(self.settings['video']),root=self.root).model_size,WORM21)
-            model_preference('large',root=self.root)
-            checkpoint.write_bytes(b'changed')
-            with self.assertRaisesRegex(ValueError,'SHA-256'):model_preference(WORM21,root=self.root)
-            state=model_preference(root=self.root)
-            self.assertEqual((state['selected'],state['adapter']),('large','mismatch'))
+            fresh = manual.Annotation.from_video(video, root=self.root)
+            self.assertEqual(fresh.initial_state()['sam2_model'], WORM21)
+            self.assertEqual(original.model_size, 'large')
+            task = manual.Annotation(self.settings)
+            task.save(self.body)
+            self.assertEqual(task.previous()['sam2_model'], WORM21)
+            self.assertIsNone(manual.Annotation(dict(self.settings, sam2_model='large')).previous())
+            self.assertEqual(input_model(dict(_resume_saved=True)), 'large')
+            self.assertEqual(input_model({'groups':[{'worms':[{}, {}]}]}), 'large')
+            self.assertEqual(input_model({'sample':'old'}, self.root/'old/pipeline-config.json'), 'large')
+            checkpoint.write_bytes(b'invalid weight')
+            self.assertEqual(manual.Annotation.from_video(video, root=self.root).model_size, 'large')
+            self.assertEqual(input_model(task.result), WORM21)
+            with self.assertRaisesRegex(ValueError, 'SHA-256'):
+                checkpoint_path(spec, verify=True)
 
     def test_predict_api_requires_token(self):
         annotation = manual.Annotation(self.settings)

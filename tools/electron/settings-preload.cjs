@@ -9,7 +9,6 @@ contextBridge.exposeInMainWorld('settings', {
   install: () => ipcRenderer.invoke('updates:install'),
   reveal: () => ipcRenderer.invoke('updates:reveal'),
   workspace: () => ipcRenderer.invoke('updates:workspace'),
-  singleWormModel: selection => ipcRenderer.invoke('settings:single-worm-model', selection),
   gpuAvailable: () => ipcRenderer.invoke('settings:gpu-available'),
   checkGpu: () => ipcRenderer.invoke('settings:gpu-check'),
   openGpu: () => ipcRenderer.invoke('settings:gpu-open'),

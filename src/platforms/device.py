@@ -52,7 +52,7 @@ def device_label(device):
     import torch
     if device == 'mps':
         return 'Apple Metal GPU（MPS）'
-    return torch.cuda.get_device_name() if device == 'cuda' else 'CPU（处理速度较慢）'
+    return f'GPU · {torch.cuda.get_device_name()}' if device == 'cuda' else 'CPU（处理速度较慢）'
 
 
 def release_device_cache(device=None):
