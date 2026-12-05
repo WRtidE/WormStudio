@@ -695,7 +695,6 @@ async function init(){try{const response=await fetch('/state');if(!response.ok)t
   $('#worm-list').setAttribute('aria-label','培养槽列表');
  }
  const profile=state.objective_profile;
- $('#objective-label').textContent=profile.label+' · 拍摄倍率';
  for(const key of Object.keys(profile.scales))$('#objective-select').add(new Option(key+'×',key));
  const previous=state.previous;
  $('#tracking-contrast').value=previous?.sam2_input_contrast||state.sam2_input_contrast||'none';
@@ -708,7 +707,7 @@ async function init(){try{const response=await fetch('/state');if(!response.ok)t
  const switched=window.history.state?.annotationSwitch;
  const transition=switched?.token===state.token?switched:null;
  await initDrafts(transition);
- if(switched)window.history.replaceState(null,'');
+ if(switched&&!transition)window.history.replaceState(null,'');
  if(active()?.confirmed&&!(state.chamber_mode&&step===3)){await calculateFrameMetrics({missingOnly:true});if(step!==1)$('#annotation-metrics-panel').scrollIntoView({block:'nearest'});}
  }catch(e){$('#loading').hidden=true;say(`加载失败：${e.message}`,'error')}}
 async function checkOptionalMethods(retry=false){
@@ -815,8 +814,10 @@ async function initDrafts(transition) {
    indicator.hidden=true;
    indicator.textContent='';
    indicator.removeAttribute('title');
+   if(window.history.state?.annotationSwitch?.token===state.token)window.history.replaceState(null,'');
   }
  }});
+ if(transition)draftSaver.mark();
 }
 async function saveDraft() {
  if(saved)return;
@@ -851,12 +852,14 @@ async function previewAnchor(frame){
   while(previewTarget!==null){
    const target=previewTarget;
    try{
-    const response=await fetch('/api/head-preview?frame='+target,{headers:{'X-Annotation-Token':state.token}});
+    const response=await fetch('/api/scrub-preview?frame='+target,{headers:{'X-Annotation-Token':state.token}});
     if(!response.ok)throw Error('读取预览失败，松开滑块可重试。');
     const bitmap=await createImageBitmap(await response.blob());
     try{
      if(previewTarget!==null){
-      if(anchorPreview.width!==W||anchorPreview.height!==H){anchorPreview.width=W;anchorPreview.height=H;}
+      if(anchorPreview.width!==bitmap.width||anchorPreview.height!==bitmap.height){
+       anchorPreview.width=bitmap.width;anchorPreview.height=bitmap.height;
+      }
       anchorPreview.getContext('2d').drawImage(bitmap,0,0);anchorPreview.hidden=false;
       $('#anchor-position').textContent=target===previewTarget?`预览第 ${target} 帧 · 松开滑块以标注`:`预览第 ${target} 帧 · 正在读取第 ${previewTarget} 帧`;
      }

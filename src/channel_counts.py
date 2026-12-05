@@ -12,6 +12,7 @@ import numpy as np
 
 from channel_runs import ChannelBatch, new_run, read, save
 from platforms.device import opencv_gpu_name
+from video_previews import jpeg_preview
 from workspace_library import VIDEO, media, load_index
 from wormtracker.config import WormTrackerConfig
 from wormtracker.core.grid import get_interpolated_grid
@@ -125,14 +126,8 @@ def startup_background(source, window):
 
 
 def jpeg(frame, limit, quality, *, width_only=False):
-    h, w = frame.shape[:2]
-    scale = min(1, limit / (w if width_only else max(w, h)))
-    if scale < 1:
-        frame = cv2.resize(frame, (max(1, round(w*scale)), max(1, round(h*scale))), interpolation=cv2.INTER_AREA)
-    ok, buf = cv2.imencode('.jpg', frame, [cv2.IMWRITE_JPEG_QUALITY, quality])
-    if not ok:
-        raise ValueError('无法生成计数预览')
-    return 'data:image/jpeg;base64,' + base64.b64encode(buf).decode('ascii')
+    data = jpeg_preview(frame, limit, quality, width_only=width_only)
+    return 'data:image/jpeg;base64,' + base64.b64encode(data).decode('ascii')
 
 
 def picture(frame, grid):

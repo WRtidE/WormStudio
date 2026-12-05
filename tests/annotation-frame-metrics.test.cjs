@@ -52,28 +52,31 @@ test('scrubbing reads previews only, then saves the old frame before switching o
  $('#scale').value='0.5';
  const preview=run('previewAnchor(6)');
  await run('previewAnchor(9)');
- assert.deepEqual(calls,['/api/head-preview?frame=6']);
+ assert.deepEqual(calls,['/api/scrub-preview?frame=6']);
  const change=run('switchAnchor(9)');
  await run('switchAnchor(8)');
  finishPreview();await preview;
  assert.notEqual($('#anchor-preview').hidden,false);
  finishDraft();await change;
- assert.deepEqual(calls,['/api/head-preview?frame=6',['/api/annotation-frame',9],'reload']);
+ assert.deepEqual(calls,['/api/scrub-preview?frame=6',['/api/annotation-frame',9],'reload']);
  assert.equal(handoff.token,'new');assert.equal(handoff.step,2);assert.equal(handoff.units.scale,'0.5');
  assert.equal(handoff.units.calibration.frame,3);assert.equal(handoff.objects,undefined);
 });
 
 test('switching recognition frames carries calibration but restores only destination masks',async()=>{
- const nodes=new Map(),$=id=>{if(!nodes.has(id))nodes.set(id,{dataset:{}});return nodes.get(id);};
- const c=vm.createContext({$,state:{chamber_mode:true},step:1,objects:new Map(),selected:1,roi:null,
+ const nodes=new Map(),$=id=>{if(!nodes.has(id))nodes.set(id,{dataset:{},removeAttribute(){}});return nodes.get(id);};
+ const history={state:{annotationSwitch:{token:'target'}},replaceState(value){this.state=value;}};
+ const c=vm.createContext({$,window:{history},state:{chamber_mode:true,token:'target'},step:1,objects:new Map(),selected:1,roi:null,
   calibration:null,calibrationPending:false,scalePoints:[],scalePointMethod:'manual',poly:[],
-  modes:{sam_positive:true},empty:()=>({pixels:0}),decode:async mask=>({mask}),
+  mode:'sam_positive',modes:{sam_positive:true},empty:()=>({pixels:0}),decode:async mask=>({mask}),
   active:()=>c.objects.get(c.selected),showStep:n=>{c.step=n;},setMode(){},refresh(){},draw(){},
   say:(message,kind)=>{if(kind==='error')throw Error(message);},
-  createDraftAutosave:()=>({}),draftSaver:null,draftBody(){},measureCalibration(){},calibrationText:()=>'μm/px'
+  createDraftAutosave:require('../web/draft-autosave.js').createDraftAutosave,draftSaver:null,
+  encodedMask:mask=>mask.mask||'',analysisMethod:()=>'body_sequence',CURRENT_HEAD_DETECTION:'twardis',
+  measureCalibration(){},calibrationText:()=>'μm/px'
  });
  const run=js=>vm.runInContext(js,c);
- for(const [start,end] of [['function selectObject','function chamberLabel'],['function newWorm','function add('],['function restoreUnits','async function saveDraft']]){
+ for(const [start,end] of [['function selectObject','function chamberLabel'],['function newWorm','function add('],['function draftBody','async function saveDraft']]){
   run(source.slice(source.indexOf(start),source.indexOf(end)));
  }
  const transition={step:2,regions:[[24,[12,0,80,40]]],selected:24,contrast:'edge_refine',
@@ -84,12 +87,23 @@ test('switching recognition frames carries calibration but restores only destina
  assert.equal(c.step,2);assert.equal(c.selected,24);assert.equal($('#scale').value,'0.75');
  assert.equal(c.objects.get(24).confirmed,false);assert.equal(c.objects.get(24).area,0);
  assert.deepEqual(c.roi,[12,0,80,40]);
+ c.annotationPost=async()=>{throw Error('写入失败');};
+ await assert.rejects(c.draftSaver.flush(),/写入失败/);
+ assert.equal(history.state.annotationSwitch.token,'target');
+ c.annotationPost=async(_url,draft)=>{body=draft;};
+ await c.draftSaver.flush();
+ assert.equal(history.state,null);
+ c.calibration=null;c.selected=1;c.step=1;
+ await run('initDrafts(null)');
+ assert.equal(c.calibration.frame,3);assert.equal(c.selected,24);assert.equal(c.step,2);
  body={objects:[[24,{mask:'target-mask',confirmed:true}]],selected:24,roi:[11,0,81,41],
   step:1,mode:'view',scale:'1',pixelMode:true,trackingContrast:'none'};
  await run('initDrafts(transition)');
  assert.equal(c.step,2);assert.equal(c.objects.get(24).mask.mask,'target-mask');
  assert.equal(c.objects.get(24).confirmed,true);assert.equal(c.calibration.frame,3);
  assert.equal($('#pixel-mode').checked,false);assert.deepEqual(c.roi,[11,0,81,41]);
+ await c.draftSaver.flush();
+ assert.equal(body.objects[0][1].mask,'target-mask');
 });
 test('confirmation starts on the active chamber and switches measurements without switching the annotation target',async()=>{
  const f=fixture(),c=f.context,calls=[];

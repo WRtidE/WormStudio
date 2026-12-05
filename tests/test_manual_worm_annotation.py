@@ -163,6 +163,60 @@ class ManualAnnotationTests(unittest.TestCase):
         finally:
             server.shutdown(); server.server_close(); thread.join()
 
+    def test_drag_previews_keep_frame_and_crop_on_cache_hits_and_misses(self):
+        video = self.root / 'colored.avi'
+        writer = cv2.VideoWriter(str(video), cv2.VideoWriter_fourcc(*'MJPG'), 12, (1024, 160))
+        for frame in range(6):
+            image = np.zeros((160, 1024, 3), np.uint8)
+            image[:, 64:960] = (40 * frame, 140, 60)
+            writer.write(image)
+        writer.release()
+        annotation = manual.Annotation(dict(self.settings, video=str(video), crop_xyxy=[64, 16, 960, 144]))
+        server = manual.create_server(annotation)
+        thread = threading.Thread(target=server.serve_forever, daemon=True); thread.start()
+        url = f'http://127.0.0.1:{server.server_port}'
+
+        def preview(route, frame, mime):
+            request = urllib.request.Request(f'{url}/api/{route}?frame={frame}',
+                                             headers={'X-Annotation-Token': annotation.token})
+            with urllib.request.urlopen(request) as response:
+                self.assertEqual(response.headers.get_content_type(), mime)
+                return cv2.imdecode(np.frombuffer(response.read(), np.uint8), cv2.IMREAD_COLOR)
+
+        try:
+            with patch.object(server.scrub_previews, 'lookup', return_value=None):
+                cold = preview('scrub-preview', 4, 'image/jpeg')
+            with urllib.request.urlopen(url + '/state') as response:
+                self.assertEqual(json.load(response)['frame'], 0)
+            server.scrub_previews.job.result(timeout=10)
+            with patch.object(server.preview_reader, 'read', side_effect=AssertionError('unexpected seek')):
+                np.testing.assert_array_equal(cold, preview('scrub-preview', 4, 'image/jpeg'))
+                earlier = preview('scrub-preview', 1, 'image/jpeg')
+            self.assertEqual(cold.shape[:2], (103, 720))
+            np.testing.assert_allclose(cold[0, 0], (160, 140, 60), atol=5)
+            np.testing.assert_allclose(earlier[-1, -1], (40, 140, 60), atol=5)
+            original = preview('head-preview', 4, 'image/png')
+            self.assertEqual(original.shape[:2], (128, 896))
+            self.assertEqual(annotation.frame, 0)
+
+            cache = server.scrub_previews
+            stamp = (annotation.identity['size'], annotation.identity['mtime_ns'])
+            with patch.object(cache, 'WINDOW', 3):
+                other_crop = (0, 0, 64, 160)
+                self.assertIsNone(cache.lookup(str(video), stamp, other_crop, 6, 5))
+                cache.job.result(timeout=10)
+                self.assertEqual(set(cache.frames), {3, 4, 5})
+                edge = cv2.imdecode(np.frombuffer(cache.frames[4], np.uint8), cv2.IMREAD_COLOR)
+                self.assertEqual(edge.shape[:2], (160, 64))
+                self.assertLess(edge[:, :48].max(), 5)
+                self.assertIsNone(cache.lookup(str(video), stamp, other_crop, 6, 0))
+                cache.job.result(timeout=10)
+                self.assertEqual(set(cache.frames), {0, 1, 2})
+                replaced = (stamp[0], stamp[1] + 1)
+                self.assertIsNone(cache.lookup(str(video), replaced, other_crop, 6, 0))
+        finally:
+            server.shutdown(); server.server_close(); thread.join()
+
     def test_slow_preview_allows_progress_poll_and_rejects_stale_frame(self):
         from concurrent.futures import ThreadPoolExecutor
         from pipeline_progress import PipelineProgress

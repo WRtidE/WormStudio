@@ -18,6 +18,7 @@ from annotation_session import (Annotation, advance_sequence, can_edit_annotatio
 from image_io import png
 from input_validation import reserved_filename
 from resource_paths import PROJECT_ROOT
+from video_previews import ScrubPreviews, scrub_jpeg
 from workspace_http import WorkspaceHTTPServer, workspace_request
 
 
@@ -143,7 +144,7 @@ def create_server(annotation=None, progress=None, *, root=PROJECT_ROOT, annotati
             elif progress and self.path.startswith('/artifact?'): self.send_artifact()
             else: self.send_response(404); self.end_headers()
 
-        def get_head_preview(self):
+        def get_annotation_preview(self, *, scrub=False):
             annotation = self.server.annotation
             if not annotation or self.headers.get('X-Annotation-Token') != annotation.token:
                 self.respond(403, dict(error='标注会话已改变')); return
@@ -151,14 +152,20 @@ def create_server(annotation=None, progress=None, *, root=PROJECT_ROOT, annotati
                 frame = int(parse_qs(urlsplit(self.path).query).get('frame', [''])[0])
                 if not 0 <= frame < annotation.n: raise ValueError('帧号超出范围')
                 token = annotation.token
-                x, y, x1, y1 = annotation.crop
+                video, crop, count = annotation.video, tuple(annotation.crop), annotation.n
                 with self.server.outside_control():
-                    image = self.server.preview_reader.read(annotation.video, frame)
-                    data = png(image[y:y1, x:x1])
+                    if scrub:
+                        stat = Path(video).stat()
+                        data = self.server.scrub_previews.lookup(video, (stat.st_size, stat.st_mtime_ns), crop, count, frame)
+                        if data is None:
+                            data = scrub_jpeg(self.server.preview_reader.read(video, frame), crop)
+                    else:
+                        x, y, x1, y1 = crop
+                        data = png(self.server.preview_reader.read(video, frame)[y:y1, x:x1])
                 if self.server.annotation is not annotation or token != annotation.token:
                     self.respond(409, dict(error='标注会话已改变')); return
                 with self.server.outside_control():
-                    self.respond(200, data, 'image/png')
+                    self.respond(200, data, 'image/jpeg' if scrub else 'image/png')
             except (ValueError, OSError, cv2.error) as error:
                 self.respond(400, dict(error=str(error)))
             return
@@ -383,6 +390,9 @@ def create_server(annotation=None, progress=None, *, root=PROJECT_ROOT, annotati
 
         def get_state(self):
             annotation = self.server.annotation
+            if not hasattr(annotation, 'correction_source') and not annotation.done.is_set():
+                stamp = (annotation.identity['size'], annotation.identity['mtime_ns'])
+                self.server.scrub_previews.lookup(annotation.video, stamp, annotation.crop, annotation.n, annotation.frame)
             paths, saved = getattr(annotation, 'sequence', ([], []))
             self.respond(200, dict(annotation.initial_state(), progress_enabled=progress is not None,
                                    can_edit_mode=can_edit_annotation_mode(annotation, progress),
@@ -806,7 +816,8 @@ def create_server(annotation=None, progress=None, *, root=PROJECT_ROOT, annotati
         }
 
         get_shared_routes = {
-            '/api/head-preview': get_head_preview,
+            '/api/head-preview': get_annotation_preview,
+            '/api/scrub-preview': partial(get_annotation_preview, scrub=True),
             '/api/prediction': get_prediction_status,
             '/api/layout': get_layout,
             '/api/evaluation/catalog': get_evaluation,
@@ -949,6 +960,7 @@ def create_server(annotation=None, progress=None, *, root=PROJECT_ROOT, annotati
 
         def server_close(self):
             super().server_close()
+            self.scrub_previews.close()
             if self.annotation is not None:
                 self.annotation.release_predictor()
             if self.counts is not None:
@@ -957,6 +969,7 @@ def create_server(annotation=None, progress=None, *, root=PROJECT_ROOT, annotati
                 self.chamber_videos.pool.shutdown(wait=True, cancel_futures=True)
 
     server = WorkspaceServer(('127.0.0.1', 0), Handler)
+    server.scrub_previews = ScrubPreviews()
     from chamber_videos import ChamberVideos
     server.chamber_videos = ChamberVideos(root)
     server.annotation = annotation
