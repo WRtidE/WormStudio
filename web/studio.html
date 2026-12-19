@@ -64,6 +64,7 @@
     <div id="count-message" role="status" hidden></div>
     <div id="count-empty"><span id="count-empty-label" role="status">从左侧选择视频，或导入要计数的视频。</span><button id="count-import" class="primary">导入文件</button><button id="count-retry" class="small-button" hidden>重试</button></div>
     <div id="count-work" hidden>
+      <div id="count-draft-warning" hidden><span id="count-draft-error" role="status"></span><button id="count-draft-retry" type="button" class="small-button">重试保存</button></div>
       <section id="count-distribution" class="cross-panel" aria-label="通道分布" hidden>
         <div class="cross-heading"><h2>通道分布</h2><span class="cross-total"><span id="count-scope"></span> <b id="cross-total"></b> 次越线</span>
           <div class="cross-actions"><select id="cross-filter" aria-label="筛选通道"><option value="">全部通道</option></select><span id="cross-selected"></span><a id="cross-export" class="small-button" hidden>导出全部通道 Excel</a><a id="cross-export-selected" class="small-button" hidden>导出所选通道 Excel</a></div></div>
@@ -294,6 +295,17 @@
 </main>
 <input id="files-input" type="file" multiple accept=".mp4,.avi,.mov,.mkv,.m4v,.mpg,.mpeg,.wmv,.webm,.png,.jpg,.jpeg,.gif,.webp,.bmp,.tif,.tiff,.csv,.json,.txt" hidden><input id="folder-input" type="file" webkitdirectory multiple hidden>
 <div id="tree-menu" class="tree-menu" role="menu" aria-label="文件管理" hidden></div>
+<dialog id="review-export-dialog" aria-labelledby="review-export-title" aria-describedby="review-export-note">
+  <div class="dialog-header"><h2 id="review-export-title"></h2></div>
+  <p id="review-export-note"></p>
+  <ul id="review-export-versions"></ul>
+  <p id="review-export-status" role="status"></p>
+  <div class="dialog-actions">
+    <button type="button" class="small-button" id="review-export-cancel" autofocus>取消</button>
+    <button type="button" class="small-button" id="review-export-old">导出上次结果</button>
+    <button type="button" class="primary" id="review-export-new">重算后导出</button>
+  </div>
+</dialog>
 <dialog id="cancel-dialog" aria-labelledby="cancel-title" aria-describedby="cancel-detail">
   <h2 id="cancel-title"></h2><p id="cancel-detail"></p>
   <div class="dialog-actions"><button class="primary" data-close="cancel-dialog" autofocus>返回任务</button><button class="small-button" id="confirm-cancel-run">确认停止</button></div>
@@ -301,5 +313,5 @@
 <dialog id="tree-dialog"><form id="tree-form"><div class="dialog-header"><h2 id="tree-dialog-title">新建文件夹</h2><button type="button" class="icon-button" data-close="tree-dialog" aria-label="关闭">×</button></div><p id="tree-dialog-description"></p><div id="tree-name-field"><label for="tree-name">名称</label><input id="tree-name" maxlength="120" required autocomplete="off"></div><p id="tree-error" class="error-text" role="alert" hidden></p><div class="dialog-actions"><button type="button" class="small-button" data-close="tree-dialog">取消</button><button id="tree-submit" class="primary" type="submit">保存</button></div></form></dialog>
 <dialog id="path-dialog"><form id="path-form"><div class="dialog-header"><h2>打开本机视频</h2><button type="button" class="icon-button" data-close="path-dialog" aria-label="关闭">×</button></div><p>输入完整路径，直接读取原始视频，无需复制文件。</p><label for="path-value">视频完整路径</label><input id="path-value" placeholder="输入本机视频的完整路径" required autocomplete="off"><p id="path-error" class="error-text" role="alert" hidden></p><div class="dialog-actions"><button type="button" class="small-button" data-close="path-dialog">取消</button><button class="primary" type="submit"><span id="path-submit-label">打开并标注</span><svg><use href="#i-arrow"/></svg></button></div></form></dialog>
 <dialog id="help-dialog"><div class="dialog-header"><h2>在一个工作台完成分析</h2><button class="icon-button" data-close="help-dialog" aria-label="关闭">×</button></div><ol class="help-list"><li><b>启动工作台</b><p>Mac 双击 WormStudio.app，Windows 双击 start.bat。使用源码时运行 python studio.py。</p></li><li><b>导入素材</b><p>左侧支持多选文件、选择文件夹或拖放；文件夹按原层级显示。点击文件栏的新建文件夹图标可整理素材，拖动条目可排序或移入文件夹，右键或行末菜单可重命名、上移、下移和移除。移除仅影响工作区列表，保留磁盘文件与结果。视频可进入分析流程，图片与数据文件可预览。通过文件选择器导入的素材会复制到本机工作区，刷新和重启后自动恢复。大视频可通过完整路径打开，直接关联原文件；移动原文件后需要重新打开其路径。</p></li><li><b>在右侧完成标注</b><p>多个视频导入后，检查顺序并点击“按顺序标注”。确认最后一个视频后开始顺序处理。先选择像素单位或填写真实标定，再逐条点选线虫并确认掩膜，最后确认标注并开始分析。草稿自动保存，下次打开同一视频的同一帧时会恢复。</p></li><li><b>调整画面与工具</b><p>宽窗口可拖动面板标题和边缘调整位置、大小；窄窗口在视频下方切换工具。右上角“专注画面”可暂时隐藏工具，文件栏顶部“⋯ → 恢复默认布局”可重置。布局保存在本机，重启后恢复。</p></li><li><b>暂停与修改掩膜</b><p>选择“修正此帧掩膜”会暂停预览。确认后进入修正；保存修正后另存新结果并重新计算，原结果保留。</p></li><li><b>查看结果与评测</b><p>保存标注后自动处理，切换到分析结果可查看视频、逐帧指标及下载文件。独立人工标注请使用文件栏顶部“⋯ → 评测标注”。当前任务结束后可开始下一个视频。</p></li></ol><p class="help-shortcuts"><kbd data-open-shortcut></kbd> 导入文件 <kbd>/</kbd> 搜索文件 <kbd>Esc</kbd> 关闭弹窗</p></dialog>
-<script src="./analysis-presentation.js"></script><script src="./result-viewport.js"></script><script src="./result-player.js"></script><script src="./phenotype-results.js"></script><script src="./result-events.js"></script><script src="./studio-results.js"></script><script src="./studio-evaluation.js"></script><script src="./workspace-links.js"></script><script src="./library-tree.js"></script><script src="./result-navigation.js"></script><script src="./channel-review.js"></script><script src="./channel-comparison.js"></script><script src="./channel-batch.js"></script><script src="./channel-counts.js"></script><script src="../src/platforms/workspace-ui.js"></script><script src="./studio.js"></script>
+<script src="./analysis-presentation.js"></script><script src="./result-viewport.js"></script><script src="./result-player.js"></script><script src="./phenotype-results.js"></script><script src="./result-events.js"></script><script src="./review-export.js"></script><script src="./studio-results.js"></script><script src="./studio-evaluation.js"></script><script src="./workspace-links.js"></script><script src="./library-tree.js"></script><script src="./result-navigation.js"></script><script src="./channel-review.js"></script><script src="./channel-comparison.js"></script><script src="./channel-batch.js"></script><script src="./channel-counts.js"></script><script src="../src/platforms/workspace-ui.js"></script><script src="./studio.js"></script>
 <script src="/workspace-controls.js"></script></body></html>

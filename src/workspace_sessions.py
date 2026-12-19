@@ -64,27 +64,41 @@ def load_config(root, sample):
 
 
 def apply_head_reviews(root, sample, worm, add, remove_ids):
-    """Validate one review batch against the original run, then derive once."""
+    return apply_head_review_groups(root, sample, [dict(worm_id=worm, add=add, remove_ids=remove_ids)])
+
+
+def apply_head_review_groups(root, sample, reviews):
+    """Validate all selected worms against one snapshot before deriving one new result."""
     from head_evidence import normalize_anchors
 
-    if type(worm) is not int or not isinstance(add, list) or not isinstance(remove_ids, list) or not (add or remove_ids):
-        raise ValueError('请选择线虫并至少暂存一项修正')
-    choices = {}
-    for item in add:
-        if not isinstance(item, dict):
-            raise ValueError('头端修正格式无效')
-        frame, endpoint = item.get('frame'), item.get('endpoint')
-        if type(frame) is not int or frame < 0 or frame in choices or type(endpoint) is not int or endpoint not in (0, 1):
-            raise ValueError('每帧只能选择一个有效的 A/B 端点')
-        choices[frame] = endpoint
-    if any(not isinstance(key, str) for key in remove_ids) or len(set(remove_ids)) != len(remove_ids):
-        raise ValueError('撤销锚点的标识无效或重复')
+    if not isinstance(reviews, list) or not reviews:
+        raise ValueError('请至少暂存一项修正')
     base, config = load_config(root, sample)
-    anchors = normalize_anchors(config.get('head_annotations', {}).get(str(worm)))
-    removed = set(remove_ids)
-    if not removed.issubset(a['id'] for a in anchors):
-        raise ValueError('锚点不存在，请重新加载')
-    merged = [a for a in anchors if a['id'] not in removed]
+    annotations = config.setdefault('head_annotations', {})
+    choices, seen = {}, set()
+    for review in reviews:
+        if not isinstance(review, dict):
+            raise ValueError('头端修正格式无效')
+        worm, add, remove_ids = (review.get(k) for k in ('worm_id', 'add', 'remove_ids'))
+        if type(worm) is not int or worm in seen:
+            raise ValueError('线虫编号无效或重复')
+        seen.add(worm)
+        if not isinstance(add, list) or not isinstance(remove_ids, list) or not (add or remove_ids):
+            raise ValueError('请选择线虫并至少暂存一项修正')
+        for item in add:
+            if not isinstance(item, dict):
+                raise ValueError('头端修正格式无效')
+            frame, endpoint = item.get('frame'), item.get('endpoint')
+            if type(frame) is not int or frame < 0 or (worm, frame) in choices or type(endpoint) is not int or endpoint not in (0, 1):
+                raise ValueError('每帧只能选择一个有效的 A/B 端点')
+            choices[worm, frame] = endpoint
+        if any(not isinstance(key, str) for key in remove_ids) or len(set(remove_ids)) != len(remove_ids):
+            raise ValueError('撤销锚点的标识无效或重复')
+        anchors = normalize_anchors(annotations.get(str(worm)))
+        removed = set(remove_ids)
+        if not removed.issubset(a['id'] for a in anchors):
+            raise ValueError('锚点不存在，请重新加载')
+        annotations[str(worm)] = [a for a in anchors if a['id'] not in removed]
     if choices:
         import numpy as np
         from centerline_methods import method_source
@@ -92,7 +106,7 @@ def apply_head_reviews(root, sample, worm, add, remove_ids):
         from review_intervals import head_reviewable
         result = base / ('phenotypes-' + method_source(config['centerline_method']))
         rows = json.loads((result/'per_frame_metrics.json').read_text(encoding='utf-8'))
-        allowed = {r['frame'] for r in rows if r['worm_id'] == worm and r['frame'] in choices
+        allowed = {(r['worm_id'], r['frame']) for r in rows if (r['worm_id'], r['frame']) in choices
                    and flag(r,'centerline_valid') and flag(r,'identity_valid') and head_reviewable(r)}
         if choices.keys() != allowed:
             raise ValueError('所选帧没有可人工确认的可靠端点，请选择清晰的有效姿态帧')
@@ -101,7 +115,7 @@ def apply_head_reviews(root, sample, worm, add, remove_ids):
         if summary.is_file():
             crop = json.loads(summary.read_text(encoding='utf-8-sig')).get('crop_xyxy') or crop
         with np.load(result/'centerlines.npz', allow_pickle=False) as lines:
-            for frame, endpoint in choices.items():
+            for (worm, frame), endpoint in choices.items():
                 line = lines.get(f'w{worm}_f{frame}')
                 if line is None or line.ndim != 2 or line.shape[1] != 2 or len(line) < 2:
                     raise ValueError('所选帧缺少可复核的中线')
@@ -113,8 +127,7 @@ def apply_head_reviews(root, sample, worm, add, remove_ids):
                 if crop != config['crop_xyxy']:
                     point = point + crop[:2]
                     anchor['point_space'] = 'source'
-                merged.append(dict(anchor, point=point.tolist()))
-    config.setdefault('head_annotations', {})[str(worm)] = merged
+                annotations[str(worm)].append(dict(anchor, point=point.tolist()))
     return derive_geometry_run(root, sample, config)
 
 

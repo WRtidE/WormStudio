@@ -18,7 +18,9 @@ function render(state) {
   const transfer = state.transfer || {};
   const loading = transfer.status === 'loading';
   el('download').disabled = state.installing || loading || state.checking;
-  el('download').querySelector('span').textContent = state.installing ? '正在准备更新…' : transfer.status === 'done' ? (state.canInstall ? '重启并更新' : '显示安装包') : loading ? '正在下载…' : '下载新版';
+  const label = transfer.status === 'done' ? (state.canInstall ? '重启并更新' : '显示安装包')
+    : transfer.status === 'error' ? '重新下载' : '下载新版';
+  el('download').querySelector('span').textContent = state.installing ? '正在准备更新…' : loading ? '正在下载…' : label;
   el('transfer').textContent = transfer.message || (loading && transfer.percent != null ? transfer.percent + '%' : transfer.status === 'done' ? '下载完成' : '');
 }
 function bind(id, event, action) {

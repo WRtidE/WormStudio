@@ -36,6 +36,8 @@ body[data-mode=channel] #file-list:not(.is-empty) {display:block!important}
 #channel-matrix td {color:#708278}
 .matrix-identity {display:flex;align-items:center;gap:6px}
 .matrix-name {flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:550}
+.matrix-coverage,.matrix-warning {display:block;white-space:normal;overflow-wrap:anywhere;color:#52665a;font-size:12px;font-weight:400;line-height:1.4}
+.matrix-warning {color:#8a491f}
 #count-comparison button {min-height:26px;border:0;border-radius:4px;background:transparent;color:#485e51;font:inherit;cursor:pointer}
 #count-comparison .matrix-action,#matrix-removed {padding:3px 6px;font-size:12px}
 #count-comparison .matrix-action:hover {color:#8a4137;background:#f6eae7}
@@ -45,6 +47,9 @@ body[data-mode=channel] #file-list:not(.is-empty) {display:block!important}
 #count-comparison .matrix-number:hover {background:#d2e5d8;color:#183f2a;text-decoration:underline}
 #count-comparison :is(button,summary,.matrix-scroll):focus-visible {outline:2px solid #367758;outline-offset:-2px}
 #count-message {padding:8px 16px;background:#fbf4e8;color:#7f542d}
+#count-draft-warning {display:flex;align-items:center;flex-wrap:wrap;gap:6px 12px;padding:8px 12px;border:1px solid #ecd3ab;border-radius:7px;background:#fff8eb;color:#7f4821}
+#count-draft-error {flex:1 1 220px;overflow-wrap:anywhere}
+#count-draft-retry {color:inherit;border-color:#d6b98e}
 #count-batch {display:flex;flex-direction:column;min-height:0;min-width:0;padding:8px 16px;background:#fff;overflow:auto}
 .count-divider {display:grid;place-items:center;flex:0 0 9px;cursor:ns-resize;touch-action:none;user-select:none;background:linear-gradient(#dce5df,#dce5df) center/100% 1px no-repeat,#fff}
 #count-batch:has(#count-batch-body[hidden]) + #count-batch-divider,

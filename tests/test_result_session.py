@@ -88,12 +88,41 @@ class ResultSessionTests(unittest.TestCase):
             derive.assert_not_called()
             with self.assertRaises(urllib.error.HTTPError) as denied:self.post(route,body,token=False)
             self.assertEqual(denied.exception.code,403)
-            with self.post(route,body) as response:self.assertTrue(json.load(response)['ok'])
+            with self.post(route,body) as response:self.assertEqual(json.load(response),dict(ok=True,sample='derived'))
             derive.assert_called_once()
             anchors=self.progress.next_settings['head_annotations']['1']
             self.assertEqual([(a['frame'],a['point']) for a in anchors],[(0,[3,4]),(1,[5,6])])
             self.assertEqual(json.loads(config_file.read_text()),config)
             self.assertFalse(self.progress.snapshot()['annotation_active'])
+
+    def test_export_combines_worms_only_after_every_review_is_valid(self):
+        sample='two-worms'
+        base=self.root/'outputs'/sample
+        folder=base/'phenotypes-centerlines-body-sequence'
+        folder.mkdir(parents=True)
+        config=dict(sample=sample,video=str(self.video),centerline_method='body_sequence',
+                    crop_xyxy=[0,0,100,80],head_annotations={'1':[dict(id='old',frame=0,point=[1,1])]})
+        path=base/'pipeline-config.json'
+        path.write_text(json.dumps(config))
+        rows=[dict(worm_id=w,frame=0,centerline_valid=True,mask_valid=True,identity_valid=True) for w in (1,2)]
+        (folder/'per_frame_metrics.json').write_text(json.dumps(rows))
+        np.savez(folder/'centerlines.npz',w1_f0=[[1,1],[2,2]],w2_f0=[[3,3],[4,4]])
+        self.progress.config=config
+        self.progress.data.update(status='complete',sample=sample)
+        a=dict(worm_id=1,add=[dict(frame=0,endpoint=1)],remove_ids=['old'])
+        b=dict(worm_id=2,add=[dict(frame=0,endpoint=0)],remove_ids=[])
+        route='/api/apply-head-reviews'
+        with patch('workspace_sessions.derive_geometry_run',side_effect=lambda root,s,c:dict(c,sample='new')) as derive:
+            for invalid in [[],[a,a],[a,None],[a,dict(b,remove_ids=['old'])],[a,dict(b,add=[dict(frame=1,endpoint=0)])]]:
+                with self.assertRaises(urllib.error.HTTPError):
+                    self.post(route,dict(sample=sample,reviews=invalid))
+            derive.assert_not_called()
+            with self.post(route,dict(sample=sample,reviews=[a,b])) as response:
+                self.assertEqual(json.load(response)['sample'],'new')
+            derive.assert_called_once()
+            anchors=self.progress.next_settings['head_annotations']
+            self.assertEqual({k:[a['point'] for a in v] for k,v in anchors.items()},{'1':[[2,2]],'2':[[3,3]]})
+            self.assertEqual(json.loads(path.read_text()),config)
 
     def test_video_range_head_and_artifact_allowlist(self):
         self.progress.artifacts['video'] = self.video

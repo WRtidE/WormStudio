@@ -29,7 +29,7 @@ window.StudioResults = (() => {
   let latest = null, key = '', timeline = null, worm = null, position = 0, pending = null;
   let submittingHead=false;
   const chamberClips = new Map(), preparingClips = new Set();
-  let controller = null, revision = 0, ranges = [], visible = false, headAnchors = {};
+  let controller = null, revision = 0, ranges = [], visible = false, headAnchors = null;
   let identityReport={edges:[]},identityEdge=null,identityTimer=null;
   const controls = ['result-frame','result-frame-number','result-prev','result-next','result-worm','result-issue-filter','result-prev-issue','result-next-issue'];
   function text(id, value) { el(id).textContent = AnalysisPresentation.text(value); }
@@ -135,6 +135,7 @@ window.StudioResults = (() => {
   };
   let reviewTasks = [], requestedFrame = null;
   function updateReviewAction(){
+    updateExportBadges();
     const selected=renderPhenotypes.selected();
     const report=latest?.phenotypes, subject=report?.worms.find(w=>w.worm_id===selected);
     const tasks=(timeline?.review_plan || report?.review_plan)?.intervals.filter(t=>t.worm_id===selected) || [];
@@ -364,7 +365,10 @@ window.StudioResults = (() => {
     if(row.display_source!=='legacy')el('result-head-explanation').textContent+=` 骨架：${displayLabels[row.display_source]||row.display_source}。`;
     if(row.blur_midpoints)el('result-head-explanation').textContent+=' '+Object.keys(row.blur_midpoints).map(side=>side==='head'?'头端':'尾端').join('和')+'的 ~ 标记位于两条可见拖影的中点。';
     if(row.blur_darker_tips?.tail)el('result-head-explanation').textContent+=' 尾端标记的蓝色外圈位于较深拖影的影尖。';
-    text('head-choice-note',row.head_review_allowed?`${colors[0]} ${labels[0]} / ${colors[1]} ${labels[1]}。请选择头端，另存当前片段的确认结果。`:'本帧端点或身份不可靠，请切换至清晰、可靠的姿态帧。');
+    const marked=headAnchors?.[worm]?.some(anchor=>anchor.frame===frame);
+    const instruction=marked?'本帧已标记。重新选择头端并应用后，将替换本帧标记并另存新结果。':'请选择头端，应用后另存新结果。';
+    text('head-choice-note',!headAnchors?'人工标记尚未读出，暂不能修改头尾。':
+      row.head_review_allowed?`${colors[0]} ${labels[0]} / ${colors[1]} ${labels[1]}。${instruction}`:'本帧端点或身份不可靠，请切换至清晰、可靠的姿态帧。');
     el('head-choice-note').textContent+=el('result-original').checked?' 当前为原始画面，请先取消“原始画面”查看端点标记。':'';
     if(row.head_anchor_conflict) text('head-review-message','本片段头部锚点冲突，正式头摆已暂停。请在锚点列表核对并撤销错误记录。');
     else text('head-review-message',row.head_reason==='manual_point_not_near_endpoint'?'锚点远离可靠端点，请核对原记录。':'');
@@ -372,7 +376,6 @@ window.StudioResults = (() => {
     text('result-gate-audit',audit?`共 ${audit.frames} 帧；掩膜 ${audit.mask_valid}；几何姿态 ${audit.geometric_pose_valid}；正式姿态 ${audit.formal_posture_valid}。其中 ${audit.identity_blocked_geometry} 帧几何可用但身份待复核。此处是规则接受数，不是准确率。`:'旧结果缺少分项记录。');
     el('result-gate-triggers').replaceChildren();
     for(const trigger of audit?.triggers||[]){const b=document.createElement('button');b.className='small-button';b.textContent=`定位第 ${trigger.frame} 帧：${statuses[trigger.status]||trigger.status}`;b.onclick=()=>seek(trigger.frame);el('result-gate-triggers').append(b);}
-    renderAnchors();
     el('identity-open').disabled=!(identityReport.edges||[]).some(e=>e.worm_id===worm&&e.reference_end_frame!==null);
     el('identity-open').hidden=el('identity-open').disabled;
     if(audit?.tracklet_pose_valid!==undefined) el('result-gate-audit').textContent+=` 连续跟踪片段中有 ${audit.tracklet_pose_valid} 帧可测量姿态，其中 ${audit.tracklet_additional_pose} 帧仅提供片段内的测量值。`;
@@ -433,76 +436,172 @@ window.StudioResults = (() => {
     }
   };
   el('result-original').onchange=()=>{if(!latest||!timeline)return;const artifact=latest.artifacts.find(a=>a.key===(el('result-original').checked?'source-video':'video'));if(!artifact){el('result-original').checked=false;return;}video.pause();pending=position;window.ResultPlayer.source();video.src=artifactUrl(latest,artifact.key,true);video.load();draw(position,true);};
+  function canEditHead(){
+    return !!headAnchors && !submittingHead && !latest.read_only && !latest.summaryOnly && timeline?.sample===latest.sample;
+  }
   function updateHeadButtons(row=rowAt(position)){
-    const disabled=latest?.read_only || latest?.summaryOnly || submittingHead || !row?.head_review_allowed || video.readyState<2 || video.seeking || el('result-original').checked;
+    const disabled=!canEditHead() || !row?.head_review_allowed || video.readyState<2 || video.seeking || el('result-original').checked;
     el('head-a').disabled=el('head-b').disabled=disabled;
   }
   const stagedReviews = new Map();
+  let pendingApplication = null;
   const reviewKey = () => JSON.stringify([latest?.sample, worm]);
   function stageReview(key, entry){
-    if(submittingHead || latest.read_only || latest.summaryOnly || timeline?.sample!==latest.sample)return;
+    if(!canEditHead())return;
     const scope=reviewKey();
     if(!stagedReviews.has(scope))stagedReviews.set(scope,new Map());
-    stagedReviews.get(scope).set(key,entry);
+    const entries=stagedReviews.get(scope);
+    if(!entry.id){
+      // One reversible choice replaces all old marks for this worm and frame only.
+      entry.replaces=(headAnchors[worm]||[]).filter(a=>a.frame===entry.frame).map(a=>a.id);
+      for(const id of entry.replaces)entries.delete('remove:'+id);
+    }
+    entries.set(key,entry);
     renderStaged();
   }
   function renderStaged(){
+    updateExportBadges();
     const scope=reviewKey(), entries=stagedReviews.get(scope);
+    renderAnchors(entries);
     const list=el('head-staged-list');list.replaceChildren();
     el('head-staged').hidden=!entries?.size;
     if(!entries?.size)return;
     for(const [key,item] of entries){
       const li=document.createElement('li'),cancel=document.createElement('button');
-      li.textContent=item.id?`撤销第 ${item.frame} 帧的锚点 `:`第 ${item.frame} 帧 · 选择 ${item.endpoint?'B':'A'} 端为头 `;
+      li.textContent=item.id?`撤销第 ${item.frame} 帧的锚点 `:
+        `第 ${item.frame} 帧 · ${item.replaces.length?'替换原有 '+item.replaces.length+' 个标记，':''}选择 ${item.label} 端为头 `;
       cancel.textContent='取消';cancel.className='small-button';cancel.disabled=submittingHead;
       cancel.onclick=()=>{entries.delete(key);if(!entries.size)stagedReviews.delete(scope);renderStaged();};
       li.append(cancel);list.append(li);
     }
     el('head-apply').textContent=`应用全部头尾修正并重算（${entries.size} 项）`;
-    el('head-apply').disabled=el('head-clear').disabled=submittingHead;
+    el('head-apply').disabled=!canEditHead();
+    el('head-clear').disabled=submittingHead;
   }
   el('head-clear').onclick=()=>{stagedReviews.delete(reviewKey());renderStaged();};
   for(const [id,endpoint] of [['head-a',0],['head-b',1]]) el(id).onclick=()=>{
     if(el(id).disabled || video.seeking)return;
-    video.pause();stageReview('frame:'+position,{frame:position,endpoint});
+    const label=rowAt(position)?.endpoint_labels?.[endpoint] || (endpoint?'B':'A');
+    video.pause();stageReview('frame:'+position,{frame:position,endpoint,label});
   };
   el('head-apply').onclick=async()=>{
     const scope=reviewKey(),entries=stagedReviews.get(scope);
-    if(!entries?.size || submittingHead)return;
-    const body={sample:latest.sample,worm_id:worm,add:[],remove_ids:[]};
-    for(const item of entries.values()){
-      if(item.id)body.remove_ids.push(item.id);else body.add.push(item);
-    }
+    if(!entries?.size || !canEditHead())return;
+    const body={sample:latest.sample,...ReviewExport.changes(worm,entries)};
     submittingHead=true;renderStaged();updateHeadButtons();
     try{
       const response=await fetch('/api/apply-head-reviews',{method:'POST',
         headers:{'Content-Type':'application/json','X-Annotation-Token':latest.token},body:JSON.stringify(body)});
       const result=await response.json();if(!response.ok)throw Error(result.error);
-      stagedReviews.delete(scope);await window.StudioWorkspace.refreshSession(result);
+      if(!result.sample)throw Error('未取得新任务编号，请检查处理进度。');
+      pendingApplication={scope,sample:result.sample};
+      await window.StudioWorkspace.refreshSession(result);
     }catch(error){text('head-review-message',error.message);}
     finally{submittingHead=false;renderStaged();updateHeadButtons();}
   };
   function remindReviews(){
-    if(stagedReviews.has(reviewKey()) && !submittingHead)window.alert('当前线虫还有待应用的头尾修正。返回这个结果后可继续；关闭工作台会丢失暂存项。');
+    if(stagedReviews.has(reviewKey()) && !submittingHead && pendingApplication?.scope!==reviewKey())window.alert('当前线虫还有待应用的头尾修正。返回这个结果后可继续；关闭工作台会丢失暂存项。');
   }
   window.addEventListener('beforeunload',event=>{
     if(stagedReviews.size){event.preventDefault();event.returnValue='';}
   });
   el('head-first').onclick=()=>{el('result-video-details').open=true;el('result-video-details').scrollIntoView({block:'start',behavior:'smooth'});el('result-original').checked=false;el('result-original').dispatchEvent(new Event('change'));seek(0,true);el('head-correction').open=true;};
+  function trackApplication(data) {
+    if(!pendingApplication || data.sample!==pendingApplication.sample)return;
+    if(data.status==='complete')stagedReviews.delete(pendingApplication.scope);
+    if(['complete','failed','cancelled'].includes(data.status))pendingApplication=null;
+  }
+  function updateExportBadges(){
+    const selected=renderPhenotypes.selected();
+    const counts={'summary-export':0,'summary-export-all':0,'export-video':0,'export-group':0};
+    if(stagedReviews.size){
+      const sets=window.StudioWorkspace.exportSamples();
+      for(const [scope,entries] of stagedReviews){
+        const [sample,id]=JSON.parse(scope);
+        if(sample===latest?.sample){
+          counts['summary-export-all']+=entries.size;
+          if(id===selected)counts['summary-export']+=entries.size;
+        }
+        if(sets.video.has(sample))counts['export-video']+=entries.size;
+        if(sets.group.has(sample))counts['export-group']+=entries.size;
+      }
+    }
+    for(const [id,count] of Object.entries(counts)){
+      const button=el(id);
+      if(count)button.dataset.reviewCount=count+' 项修正未应用';
+      else delete button.dataset.reviewCount;
+    }
+  }
+  function exportMetrics({samples,wormId,label,download}){
+    if(submittingHead)return;
+    const groups=ReviewExport.collect(stagedReviews,samples,wormId);
+    if(!groups.length){download(new Map());return;}
+    const dialog=el('review-export-dialog'), old=el('review-export-old'), apply=el('review-export-new'), cancel=el('review-export-cancel');
+    const list=el('review-export-versions'), count=groups.reduce((sum,g)=>sum+g.count,0);
+    text('review-export-title',label+' · '+count+' 项修正未应用');
+    text('review-export-note','重算会另存新任务，完成后导出更新的指标。导出上次结果会使用以下原任务，不包含暂存的修正。');
+    list.replaceChildren();
+    for(const group of groups){
+      const item=document.createElement('li');
+      item.textContent=group.sample+' · '+group.edits.map(e=>'线虫 '+e.worm+'（'+e.entries.size+' 项）').join('、');
+      list.append(item);
+    }
+    const available=window.StudioWorkspace.canStart();
+    text('review-export-status',available?'':'当前任务结束后可重新计算。');
+    let controller=null;
+    function controls(){
+      old.disabled=!!controller;
+      apply.disabled=!!controller || !window.StudioWorkspace.canStart();
+      cancel.textContent=controller?'停止等待':'取消';
+      cancel.disabled=false;
+    }
+    controls();
+    cancel.onclick=()=>{
+      if(!controller){dialog.close();return;}
+      cancel.disabled=true;
+      controller.abort();
+    };
+    dialog.oncancel=event=>{event.preventDefault();cancel.click();};
+    old.onclick=()=>{download(new Map());dialog.close();};
+    apply.onclick=async()=>{
+      if(controller || submittingHead)return;
+      controller=new AbortController();
+      submittingHead=true;controls();
+      try{
+        const report=(sample,index,detail)=>text('review-export-status',
+          `任务 ${index+1}/${groups.length} · ${sample} · ${detail}。停止等待将取消导出，已提交的任务仍会运行。`);
+        const results=await window.StudioWorkspace.recomputeExport(groups,controller.signal,report);
+        controller.signal.throwIfAborted();
+        download(results);
+        for(const group of groups)for(const edit of group.edits)stagedReviews.delete(edit.key);
+        dialog.close();
+      }catch(error){
+        if(controller.signal.aborted)dialog.close();
+        else text('review-export-status','未导出，原任务的暂存修正已保留。'+error.message);
+      }finally{
+        controller=null;submittingHead=false;controls();renderStaged();updateHeadButtons();
+      }
+    };
+    dialog.showModal();
+  }
   el('head-auto').onclick=async()=>{
     el('head-auto').disabled=true;text('head-auto-message','正在另存结果并计算候选…');
     try{const state=await(await fetch('/api/progress')).json();const response=await fetch('/api/auto-head',{method:'POST',headers:{'Content-Type':'application/json','X-Annotation-Token':state.token},body:JSON.stringify({sample:latest.sample,head_mode:'taper_seed'})});const data=await response.json();if(!response.ok)throw Error(data.error);await window.StudioWorkspace.refreshSession(data);}
     catch(e){text('head-auto-message',e.message);el('head-auto').disabled=false;}
   };
-  function renderAnchors(){
+  function renderAnchors(entries){
     const target=el('head-anchor-list');target.replaceChildren();
+    if(!headAnchors)return;
     const anchors=headAnchors[String(worm)]||[];
     if(!anchors.length){target.textContent='尚无人工头部锚点。';return;}
     for(const anchor of anchors){
       const row=document.createElement('div'),jump=document.createElement('button'),remove=document.createElement('button'),note=document.createElement('p');
       jump.className=remove.className='small-button';jump.textContent=`第 ${anchor.frame} 帧`;jump.onclick=()=>seek(anchor.frame);
       note.textContent=`${anchor.id} · ${anchor.source||'旧版人工点'} · ${anchor.confirmed_at||'历史记录未提供时间'}`;
-      remove.textContent='撤销此锚点';remove.onclick=()=>stageReview('remove:'+anchor.id,{id:anchor.id,frame:anchor.frame});
+      const replacing=entries?.has('frame:'+anchor.frame), removing=entries?.has('remove:'+anchor.id);
+      remove.textContent=replacing?'待替换':removing?'待撤销':'撤销此锚点';
+      remove.disabled=replacing || removing || !canEditHead();
+      remove.onclick=()=>stageReview('remove:'+anchor.id,{id:anchor.id,frame:anchor.frame});
       row.append(jump,remove,note);target.append(row);
     }
   }
@@ -533,7 +632,7 @@ window.StudioResults = (() => {
       fact(list,label,numeric(e.evidence?.[key],unit));
     reviewFacts(list,e.review);
     el('identity-evidence').textContent=JSON.stringify({...e,rules:identityReport.rules},null,2);
-    el('identity-undo').disabled=!e.review;el('identity-offset').value=0;
+    updateIdentityControls();el('identity-offset').value=0;
     text('identity-message','');identityPair();
   }
   el('identity-open').onclick=()=>{
@@ -548,19 +647,33 @@ window.StudioResults = (() => {
   const stopIdentity=()=>{clearInterval(identityTimer);identityTimer=null;text('identity-play','同步播放');};
   el('identity-close').onclick=()=>el('identity-dialog').close();el('identity-dialog').onclose=stopIdentity;
   el('identity-play').onclick=()=>{if(identityTimer){stopIdentity();return;}text('identity-play','暂停');identityTimer=setInterval(()=>{el('identity-offset').value=(Number(el('identity-offset').value)+1)%4;identityPair();},450);};
-  async function identitySubmit(decision){
-    if(!identityEdge)return;
-    stopIdentity();
-    try {
-      const state=await(await fetch('/api/progress')).json();
-      const body=decision==='undo'?{sample:latest.sample,review_id:identityEdge.review.id}:{sample:latest.sample,link_id:identityEdge.id,decision};
-      const response=await fetch(decision==='undo'?'/api/remove-identity-review':'/api/review-identity',{method:'POST',headers:{'Content-Type':'application/json','X-Annotation-Token':state.token},body:JSON.stringify(body)});
-      const result=await response.json();if(!response.ok)throw Error(result.error);
-      el('identity-dialog').close();await window.StudioWorkspace.refreshSession(result);
-    }catch(error){text('identity-message',error.message);}
+  let submittingIdentity=false;
+  const identityDecisions=['same','different','unknown','undo'];
+  function updateIdentityControls(){
+    el('identity-edge').disabled=submittingIdentity;
+    for(const decision of identityDecisions)
+      el('identity-'+decision).disabled=submittingIdentity || (decision==='undo' && !identityEdge?.review);
   }
-  for(const decision of ['same','different','unknown'])el('identity-'+decision).onclick=()=>identitySubmit(decision);
-  el('identity-undo').onclick=()=>identitySubmit('undo');
+  async function identitySubmit(decision){
+    if(submittingIdentity || !identityEdge || latest.read_only || latest.summaryOnly || timeline?.sample!==latest.sample)return;
+    const edge=identityEdge,{sample,token}=latest,undo=decision==='undo';
+    if(undo && !edge.review)return;
+    const body=undo?{sample,review_id:edge.review.id}:{sample,link_id:edge.id,decision};
+    submittingIdentity=true;stopIdentity();updateIdentityControls();
+    text('identity-message','正在保存复核并准备新结果…');
+    try {
+      const response=await fetch(undo?'/api/remove-identity-review':'/api/review-identity',{method:'POST',
+        headers:{'Content-Type':'application/json','X-Annotation-Token':token},body:JSON.stringify(body)});
+      const result=await response.json();if(!response.ok)throw Error(result.error);
+      if(latest.sample!==sample || identityEdge!==edge)return;
+      el('identity-dialog').close();await window.StudioWorkspace.refreshSession(result);
+    }catch(error){
+      if(latest.sample===sample && identityEdge===edge)text('identity-message',error.message);
+    }finally{
+      submittingIdentity=false;updateIdentityControls();
+    }
+  }
+  for(const decision of identityDecisions)el('identity-'+decision).onclick=()=>identitySubmit(decision);
   function seek(frame, pause = true) {
     if (!timeline || !Number.isInteger(frame) || frame < 0 || frame >= timeline.frame_count) return;
     if (pause) video.pause();
@@ -647,8 +760,7 @@ window.StudioResults = (() => {
     if(el('identity-dialog').open)el('identity-dialog').close();
     el('quality-open').disabled=true;
     el('timeline-review').hidden=true;
-    timeline = null; pending = null; position = 0; ranges = [];headAnchors={};
-    el('head-anchor-list').replaceChildren();
+    timeline = null; pending = null; position = 0; ranges = [];headAnchors=null;
     renderStaged();updateHeadButtons();
     showEvents(null);
     stopIdentity();identityReport={edges:[]};identityEdge=null;el('identity-open').disabled=true;el('identity-open').hidden=true;
@@ -723,10 +835,13 @@ window.StudioResults = (() => {
       if (!data.read_only && !data.summaryOnly) {
         const anchorsResponse=await fetch('/api/head-anchors?run='+encodeURIComponent(data.sample),{cache:'no-store',signal:activeController.signal});
         const anchorsResult=await anchorsResponse.json();if(!anchorsResponse.ok)throw Error(anchorsResult.error||'锚点读取失败');
-        if(version!==revision)return;headAnchors=anchorsResult.anchors||{};
+        if(version!==revision)return;
+        if(anchorsResult.sample!==data.sample || !anchorsResult.anchors || typeof anchorsResult.anchors!=='object' || Array.isArray(anchorsResult.anchors))
+          throw Error('人工标记未能完整读取，请重新读取后再修改头尾。');
         const identityResponse=await fetch('/api/identity-links?run='+encodeURIComponent(data.sample),{cache:'no-store',signal:activeController.signal});
         const identityResult=await identityResponse.json();if(!identityResponse.ok)throw Error(identityResult.error||'身份关联读取失败');
-        if(version!==revision)return;identityReport=identityResult;
+        if(version!==revision)return;
+        headAnchors=anchorsResult.anchors;identityReport=identityResult;
       }
       for (const id of result.worm_ids) {
         const option = document.createElement('option'); option.value = id; option.textContent = '线虫 ' + String(id).padStart(2, '0');
@@ -778,5 +893,5 @@ window.StudioResults = (() => {
     });
   }
   el('results-retry').onclick = () => { if (latest?.status === 'complete') load(latest); };
-  return {update, openFrame, updateReviewAction, setVisible(value) { if(visible && !value)remindReviews(); visible = value; window.ResultPlayer.setVisible(value && el('result-video-details').open); if (!value) video.pause(); else if (latest) update(latest); }};
+  return {update, openFrame, updateReviewAction, updateExportBadges, exportMetrics, trackApplication, setVisible(value) { if(visible && !value)remindReviews(); visible = value; window.ResultPlayer.setVisible(value && el('result-video-details').open); if (!value) video.pause(); else if (latest) update(latest); }};
 })();

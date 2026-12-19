@@ -93,7 +93,8 @@ window.createChannelWorkspace = function ({request, token, openVideo, getFiles, 
   const states = {running:'计数中', paused:'已暂停', interrupted:'计数中断', failed:'计数失败', complete:'已完成'};
   let file = null, page = 'setup', task = null, run = null, activeRun = null, draft = null, history = [];
   let setupPhoto = null, setupError = '', drawnPhoto = null, guides, labelLayer, highlighted = null;
-  let generation = 0, refreshRevision = 0, setupRevision = 0, timer, pending = false, writes = Promise.resolve();
+  let generation = 0, refreshRevision = 0, setupRevision = 0, timer, pending = false;
+  const draftWrites = new Map();
   const route = (name, params) => '/api/channel/' + name + '?' + new URLSearchParams({file:file.id, ...params});
   const renderReview = window.createChannelReview({request, route});
   const refreshComparison = window.createChannelComparison({request,post,getFiles,openRun:(entry,channel)=>{
@@ -104,7 +105,7 @@ window.createChannelWorkspace = function ({request, token, openVideo, getFiles, 
       openVideo(id);
       if (file?.id===id && draft) changePage('setup');
     },
-    current:()=>({id:file?.id, setup:page==='setup', ready:!!setupPhoto && !!file?.available && !pending &&
+    current:()=>({id:file?.id, setup:page==='setup', ready:!!setupPhoto && !!file?.available && !pending && !draftWrites.has(file.id) &&
       channelInput.validity.valid && channelInput.valueAsNumber===draft?.num_channels, settings:draft}),
     openRun:item=>{
       if (!getFiles().some(f=>f.id===item.file)) { notice('count-message','该视频已从工作区移除'); return; }
@@ -201,11 +202,45 @@ window.createChannelWorkspace = function ({request, token, openVideo, getFiles, 
     return request('/api/channel/task', {method:'POST', headers:{'Content-Type':'application/json','X-Annotation-Token':key},
       body:JSON.stringify({file:id, action, ...details})});
   }
-  function saveDraft() {
-    const version = generation, id = file.id, settings = {...draft};
-    writes = writes.catch(() => {}).then(() => post(id, 'draft', {settings}));
-    writes.catch(error => { if (generation === version) notice('count-message', error.message,true); });
+  function updateDraftStatus() {
+    const write = draftWrites.get(file?.id);
+    const warning = el('count-draft-warning');
+    warning.hidden = !draft || !(write?.error || write?.retrying);
+    if (!warning.hidden) {
+      const message = write.error
+        ? '通道设置未保存，修改暂存在当前窗口。' + write.error.message
+        : '正在重试保存通道设置…';
+      const label = el('count-draft-error');
+      if (label.textContent !== message) label.textContent = message;
+      el('count-draft-retry').disabled = pending || !write.error;
+    }
+    batch.parameters();
   }
+  function saveDraft() {
+    const id = file.id, previous = draftWrites.get(id);
+    const write = {settings:{...draft}, retrying:!!previous?.error};
+    draftWrites.set(id, write);
+    // Serialize each video's snapshots independently. Only its latest save can clear the draft.
+    write.done = Promise.resolve(previous?.done)
+      .then(() => post(id, 'draft', {settings:write.settings}))
+      .then(() => {
+        if (draftWrites.get(id) === write) draftWrites.delete(id);
+      }, error => { write.error = error; })
+      .then(() => { if (file?.id === id) updateDraftStatus(); });
+    updateDraftStatus();
+  }
+  async function flushDraft() {
+    const version = generation;
+    let retried = false;
+    while (version === generation) {
+      const write = draftWrites.get(file?.id);
+      if (!write) return;
+      if (!write.error) await write.done;
+      else if (retried) throw write.error;
+      else { retried = true; saveDraft(); }
+    }
+  }
+  el('count-draft-retry').onclick = saveDraft;
 
   function svgItem(parent, tag, attrs, text) {
     const item = document.createElementNS('http://www.w3.org/2000/svg', tag);
@@ -335,7 +370,7 @@ window.createChannelWorkspace = function ({request, token, openVideo, getFiles, 
     batch.changed(file.id); draw();
   }
   svg.onpointerdown = e => {
-    if (!e.isPrimary || e.button !== 0 || !drawnPhoto || !viewport.view) return;
+    if (!e.isPrimary || e.button !== 0 || !drawnPhoto || !viewport.view || (pending && page==='setup')) return;
     const line = e.target.closest('[data-line]')?.dataset.line;
     gesture = {id:e.pointerId, x:e.clientX, y:e.clientY, dragged:false, line,
       lineStart:line ? draft[line] : null, startY:e.clientY,
@@ -447,8 +482,9 @@ window.createChannelWorkspace = function ({request, token, openVideo, getFiles, 
       button.title='通道 '+ch+'，'+n+' 次越线';
       button.setAttribute('aria-label',button.title);
     }
-    el('cross-total').textContent=counts.reduce((sum,n)=>sum+n,0);
-    el('count-scope').textContent = live ? '预览累计' : page==='result' || task.status==='complete' ? '全视频' : '已处理帧累计';
+    el('cross-total').textContent = !live && task.valid_frames === 0 ? '—' : counts.reduce((sum,n)=>sum+n,0);
+    el('count-scope').textContent = live ? '预览累计' : task.status !== 'complete' ? '已处理帧累计'
+      : task.valid_frames == null ? '有效帧数未记录' : `有效 ${task.valid_frames} / ${task.frame} 帧`;
     channelFilter.value = highlighted ?? '';
     notice('cross-selected', highlighted == null ? '' : counts[highlighted-1] + ' 次越线');
     const scoped=el('cross-export-selected');
@@ -467,7 +503,7 @@ window.createChannelWorkspace = function ({request, token, openVideo, getFiles, 
 
   function render() {
     syncLive();
-    batch.parameters();
+    updateDraftStatus();
     const setup=page==='setup', result=page==='result';
     el('count-work').hidden=!draft;
     el('count-empty').hidden=!!draft;
@@ -492,6 +528,7 @@ window.createChannelWorkspace = function ({request, token, openVideo, getFiles, 
       remove.title=entry.dataset.run===activeRun?'计数结束后可移除':'从列表移除，保留已保存的结果';
     }
     if (setup) {
+      channelInput.disabled = pending;
       updateStartButton();
       el('count-start').textContent=setupError?'重新读取首帧':activeRun?'查看计数进度':'开始计数';
       const status = !file.available ? '原视频不可用' : setupError || (!setupPhoto ? '读取视频首帧…' : '');
@@ -552,7 +589,11 @@ window.createChannelWorkspace = function ({request, token, openVideo, getFiles, 
       const statusChanged=initial || data.task?.status!==task?.status;
       task=data.task; activeRun=data.active_run;
       if(statusChanged)feedback(channelStatus());
-      if (!draft) { draft=data.draft; channelInput.value=draft.num_channels; }
+      if (!draft) {
+        const unsaved = draftWrites.get(file.id);
+        draft = unsaved ? {...unsaved.settings} : data.draft;
+        channelInput.value = draft.num_channels;
+      }
       if (initial) page=!run && batch.isEditing(file.id)?'setup':task?.status==='complete'?'result':task?'count':'setup';
       else if (page==='count' && task?.status==='complete' && !live) page='result';
       if (page!=='setup' || initial) notice('count-message',page==='setup'?'':task?.error || task?.warning,!!task?.error);
@@ -590,7 +631,7 @@ window.createChannelWorkspace = function ({request, token, openVideo, getFiles, 
     const version=generation;
     pending=true; clearTimeout(timer); refreshRevision++; render();
     try {
-      await writes;
+      if (name==='start') await flushDraft();
       if (version!==generation) return;
       const data=await post(file.id,name,name==='remove-history'?{run:targetRun}:{settings:draft,run:targetRun});
       if (version!==generation) return;
@@ -606,7 +647,7 @@ window.createChannelWorkspace = function ({request, token, openVideo, getFiles, 
       await refresh();
     } catch (error) {
       if (version===generation) {
-        notice('count-message',error.message,true);
+        if (error !== draftWrites.get(file.id)?.error) notice('count-message',error.message,true);
         if (activeRun) timer=setTimeout(refresh,1500);
       }
     } finally {
@@ -639,7 +680,8 @@ window.createChannelWorkspace = function ({request, token, openVideo, getFiles, 
 
   return {
     batch,
-    flush:()=>writes,
+    flush:flushDraft,
+    hasUnsavedDrafts:()=>draftWrites.size>0,
     select(item) {
       if (file?.id===item?.id && file?.name===item?.name && file?.available===item?.available && file?.path===item?.path) return;
       file=item?{...item}:null;
@@ -657,7 +699,7 @@ window.createChannelWorkspace = function ({request, token, openVideo, getFiles, 
       render();
       if (video) {
         const version=generation;
-        writes.catch(()=>{}).then(()=>{ if (version===generation && !run) void refresh(true); });
+        Promise.resolve(draftWrites.get(file.id)?.done).then(()=>{ if (version===generation && !run) void refresh(true); });
       }
     }
   };

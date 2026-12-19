@@ -68,7 +68,7 @@ test('alternating chambers preserve independent strokes, prompts and structural 
   const other=worm('B0'), untouched=worm('C0');
   const context=vm.createContext({
     objects:new Map([[1,worm('A0')],[2,other],[3,untouched]]), selected:1, history:[],
-    roi:null, poly:[], busy:false, saved:false, draftSaver:null, $:()=>({}),
+    roi:null, poly:[], calibrationPending:false, busy:false, saved:false, draftSaver:null, $:()=>({}),
     setBusy(v){context.busy=v}, refresh(){}, draw(){}, say(){},
     readMask(pixels){reads++;return canvas(pixels)}
   });

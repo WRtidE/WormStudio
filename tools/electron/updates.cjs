@@ -4,6 +4,7 @@ const path = require('node:path');
 const {createHash, randomUUID} = require('node:crypto');
 const {Transform, Readable} = require('node:stream');
 const {pipeline} = require('node:stream/promises');
+const {verifyArchive} = require('../../src/platforms/app_update.cjs');
 const {version: current} = require('./package.json');
 const github = 'https://api.github.com/repos/WRtidE/WormStudio/releases';
 const day = 24 * 60 * 60 * 1000;
@@ -17,27 +18,44 @@ function compare(a, b) {
   for (let i = 0; i < 3; i++) if (a[i] !== b[i]) return a[i] - b[i];
   return 0;
 }
-function packageName(name, platform, arch) {
-  const match = /^WormStudio[-_](Mac|macOS|Windows|win32)[-_](arm64|x64|universal)(?:[-_]v?\d+\.\d+\.\d+)?\.(zip|exe|dmg)$/i.exec(name);
-  if (!match) return false;
-  const [,os,cpu,ext] = match.map(v => v.toLowerCase());
+function packageName(name, platform, arch, version) {
+  if (typeof name !== 'string') return false;
+  const match = /^wormstudio[-_](mac|macos|windows|win32)[-_](arm64|x64|universal)(?:[-_]v?(\d+\.\d+\.\d+))?\.(zip|exe|dmg)$/.exec(name.toLowerCase());
+  if (!match || (match[3] && match[3] !== version)) return false;
+  const [,os,cpu,,ext] = match;
   return platform === 'darwin' ? ['mac','macos'].includes(os) && [arch,'universal'].includes(cpu) && ['zip','dmg'].includes(ext)
     : platform === 'win32' && ['windows','win32'].includes(os) && cpu === arch && ['zip','exe'].includes(ext);
 }
+function installableZip(asset) {
+  return /\.zip$/i.test(asset?.name) && /^sha256:[a-f0-9]{64}$/.test(asset.digest || '');
+}
+function packageUrl(value) {
+  if (!URL.canParse(value)) return null;
+  const url = new URL(value);
+  return url.protocol === 'https:' && !url.username && !url.password ? url.href : null;
+}
 function findUpdate(releases, platform, arch) {
   if (!Array.isArray(releases)) throw Error('更新信息格式错误');
-  let best;
+  let best, invalidLink = false;
   for (const r of releases) {
-    const parts = versionParts(r.tag_name);
-    if (r.draft || r.prerelease || !parts || compare(parts, versionParts(current)) <= 0) continue;
+    const parts = versionParts(r?.tag_name);
+    if (!parts || r.draft || r.prerelease || compare(parts, versionParts(current)) <= 0) continue;
     if (best && compare(parts, versionParts(best.version)) <= 0) continue;
-    const asset = (r.assets || []).find(a => packageName(a.name, platform, arch));
-    if (!asset) continue;
-    const url = new URL(asset.browser_download_url);
-    if (url.protocol !== 'https:' || url.username || url.password) throw Error('安装包下载链接无效');
-    best = {version: parts.join('.'), notes: String(r.body || '').trim(), name: asset.name,
-      url: url.href, size: asset.size, digest: asset.digest || null};
+    const version = parts.join('.');
+    if (!Array.isArray(r.assets)) continue;
+    // Prefer a Windows package that can be installed in-app, regardless of upload order.
+    for (const asset of r.assets) {
+      if (!packageName(asset?.name, platform, arch, version)) continue;
+      const url = packageUrl(asset.browser_download_url);
+      if (!url) { invalidLink = true; continue; }
+      const preferred = platform === 'win32' && installableZip(asset);
+      if (best?.version === version && !preferred) continue;
+      best = {version, notes: String(r.body || '').trim(), name: asset.name,
+        url, size: asset.size, digest: asset.digest || null};
+      if (preferred || platform !== 'win32') break;
+    }
   }
+  if (!best && invalidLink) throw Error('安装包下载链接无效');
   return best || null;
 }
 
@@ -62,19 +80,21 @@ class Updates {
     try {
       const saved = JSON.parse(fs.readFileSync(this.file, 'utf8'));
       if (typeof saved.auto === 'boolean') this.cache.auto = saved.auto;
-      if (saved.install === current && saved.platform === platform && saved.arch === arch && saved.feed === feed) {
+      if (saved.install === current && saved.platform === platform && saved.arch === arch && saved.feed === feed &&
+          (!saved.release || packageName(saved.release.name, platform, arch, saved.release.version))) {
         Object.assign(this.cache, {checked: saved.checked, attempted: saved.attempted, release: saved.release, error:saved.error});
       }
     } catch { /* First launch or unreadable settings: check again. */ }
     this.checking = false;
     this.error = this.cache.error || '';
+    this.downloaded = null;
     this.transfer = null;
   }
   state() {
     const {auto, checked, release} = this.cache;
     return {current, auto, checked, checking: this.checking, error: this.error,
       release: release && {version: release.version, notes: release.notes}, transfer: this.transfer,
-      installing:this.installing, canInstall:Boolean(this.installer && release?.name.endsWith('.zip') && /^sha256:[a-f0-9]{64}$/.test(release.digest || ''))};
+      installing:this.installing, canInstall:Boolean(this.installer && this.transfer?.status === 'done' && installableZip(release))};
   }
   save() {
     const tmp = this.file + '.' + randomUUID();
@@ -106,7 +126,11 @@ class Updates {
       if (response.status === 404) throw Error('更新源尚未公开或地址不存在（HTTP 404）');
       if (!response.ok) throw Error('更新源暂不可用（HTTP '+response.status+'）');
       const release = findUpdate(await response.json(), this.platform, this.arch);
-      if (this.cache.release?.url !== release?.url || this.cache.release?.version !== release?.version) this.transfer = null;
+      const previous = this.cache.release;
+      if (['url','version','name','size','digest'].some(key => previous?.[key] !== release?.[key])) {
+        const replaced = this.downloaded && previous.version === release?.version;
+        this.resetDownload(replaced ? '安装包已更新，请重新下载' : null);
+      }
       Object.assign(this.cache, {release, checked:Date.now()});
     } catch (err) {
       this.error = /^更新|^安装包/.test(err.message) ? err.message : '检查失败，请检查网络后重试';
@@ -116,23 +140,51 @@ class Updates {
       this.notify();
     }
   }
+  resetDownload(message) {
+    // Leave files in Downloads untouched. Only forget the obsolete selection.
+    this.downloaded = null;
+    this.transfer = message ? {status:'error', message} : null;
+  }
+  async reveal(show) {
+    if (this.installing || this.checking || this.transfer?.status !== 'done') return;
+    const file = this.downloaded;
+    const {size, digest} = this.cache.release;
+    let message;
+    try {
+      const info = await fs.promises.stat(file);
+      if (!info.isFile() || !info.size || (size && info.size !== size)) message = '安装包已损坏，请重新下载';
+      else if (digest) await verifyArchive(file, digest);
+    } catch (error) {
+      if (error.code === 'INVALID_UPDATE_ARCHIVE') message = error.message;
+      else if (['ENOENT','ENOTDIR'].includes(error.code)) message = '找不到安装包，请重新下载';
+      else throw error;
+    }
+    if (file !== this.downloaded) return;
+    if (!message) return show(file);
+    this.resetDownload(message);
+    this.notify();
+  }
   async install() {
-    if (this.installing || this.checking || this.transfer?.status !== 'done' || !this.state().canInstall) return;
+    if (this.installing || this.checking || !this.state().canInstall) return;
     this.installing = true;
     this.error = '';
     this.notify();
     try { await this.installer({archive:this.downloaded, ...this.cache.release}); }
-    catch (error) { this.error = '更新未完成：'+error.message; }
+    catch (error) {
+      if (error.code === 'INVALID_UPDATE_ARCHIVE') this.resetDownload(error.message);
+      else this.error = '更新未完成：'+error.message;
+    }
     finally { this.installing = false; this.notify(); }
   }
   async download() {
     const release = this.cache.release;
     if (this.installing || !release || this.checking || this.transfer?.status === 'loading') return;
+    this.downloaded = null;
     this.transfer = {status:'loading', percent:null};
     this.notify();
     const temp = path.join(this.downloads, '.WormStudio-' + randomUUID() + '.part');
     try {
-      if (!packageName(release.name, this.platform, this.arch) || new URL(release.url).protocol !== 'https:') throw Error('无效的安装包');
+      if (!packageName(release.name, this.platform, this.arch, release.version) || !packageUrl(release.url)) throw Error('无效的安装包');
       await fs.promises.mkdir(this.downloads, {recursive:true});
       const abort = new AbortController();
       let timer;
@@ -141,7 +193,7 @@ class Updates {
       let received = 0, last = 0;
       try {
         reset();
-        const response = await this.fetch(release.url, {signal:abort.signal});
+        const response = await this.fetch(release.url, {signal:abort.signal, cache:'no-store'});
         if (!response.ok || !response.body) throw Error('下载请求失败');
         const total = release.size || Number(response.headers.get('content-length'));
         const meter = new Transform({transform:(chunk, encoding, next) => {

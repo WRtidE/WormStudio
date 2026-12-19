@@ -153,24 +153,32 @@ def present_report(report, rows):
         strict = report.get('quality_schema_version') == 'wormstudio-quality-v2'
         metrics = []
         for key,label,unit,group,definition,missing in specs:
-            frames = number(row.get(coverage_keys.get(key)))
-            duration = None
+            frame_key = coverage_keys.get(key)
+            duration_key = None
             if key in ('mean_speed_um_s','mean_speed_bl_s') and row.get('mean_speed_method') == 'path_over_observed_time':
                 definition = '连续有效轨迹的平滑质心路程之和除以对应的观测秒数。' + (
                     '再除以该虫的中位体长。' if key == 'mean_speed_bl_s' else '坐标随画面移动。')
-                duration = number(row.get('path_valid_duration_s'))
-                if key == 'mean_speed_um_s' or frames:
-                    frames = number(row.get('path_valid_frames'))
+                duration_key = 'path_valid_duration_s'
+                if key == 'mean_speed_um_s' or number(row.get(frame_key)):
+                    frame_key = 'path_valid_frames'
             elif key in ('path_length_um', 'path_straightness', 'segment_net_displacement_sum_um'):
-                duration = number(row.get('path_valid_duration_s'))
+                duration_key = 'path_valid_duration_s'
             elif key in ('moving_duration_s', 'stationary_duration_s', 'pause_onset_count'):
-                duration = number(row.get('activity_observed_s'))
+                duration_key = 'activity_observed_s'
             elif key in ('forward_duration_s', 'backward_duration_s', 'reversal_count'):
-                duration = number(row.get('direction_observed_s'))
+                duration_key = 'direction_observed_s'
             elif key == 'directional_bends_per_min':
-                duration = number(row.get('observed_valid_duration_s'))
+                duration_key = 'observed_valid_duration_s'
             elif key in ('head_cycle_amplitude_deg','head_cycle_frequency_hz'):
-                duration = number(row.get('head_complete_cycles_duration_s'))
+                duration_key = 'head_complete_cycles_duration_s'
+            # Keep the applicable coverage columns even when an older report omitted every count.
+            coverage_fields = []
+            if frame_key:
+                coverage_fields.append('valid_frames')
+            if duration_key:
+                coverage_fields.append('valid_duration_s')
+            frames = number(row.get(frame_key))
+            duration = number(row.get(duration_key))
             key = metric_key(key,report)
             if pixel_mode(report): unit=unit.replace('μm','px')
             value = number(row.get(key))
@@ -187,7 +195,6 @@ def present_report(report, rows):
                 if cycles is not None: note = f'来自 {cycles:g} 个完整周期。'
             if key == 'directional_bends_per_min' and value is not None:
                 count = number(row.get('directional_bend_count'))
-                duration = number(row.get('observed_valid_duration_s'))
                 if count is not None and duration is not None: note += f' 单向弯曲 {count:g} 次，有效观察 {duration:.2f} s。'
             if key == 'head_candidate_amplitude_deg' and value is not None:
                 half = number(row.get('head_candidate_half_excursion_deg'))
@@ -198,7 +205,9 @@ def present_report(report, rows):
                 if fitted or review:note+=f' 轮廓与邻帧支持的局部拟合 {fitted or 0:g} 帧，几何冲突待复核 {review or 0:g} 帧。'
             if key not in row and not head_metric:
                 note = '此汇总未记录该指标，可重新运行指标统计。'
-            metrics.append(dict(valid_frames=frames, valid_duration_s=duration, key=key,label=label,unit=unit,group=group,value=value,status=status,definition=definition,note=note))
+            metrics.append(dict(valid_frames=frames, valid_duration_s=duration, coverage_fields=coverage_fields,
+                                recorded=key in row, key=key, label=label, unit=unit, group=group,
+                                value=value, status=status, definition=definition, note=note))
         counts = {key:number(value) for key,value in row.get('movement_state_counts',{}).items()} if isinstance(row.get('movement_state_counts',{}),dict) else {}
         movement = []
         for key,label in (('forward','向前'),('backward','向后'),('circling_candidate','转圈（候选）')):

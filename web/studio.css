@@ -58,6 +58,7 @@
 .result-summary-panel .worm-tab {border:1px solid #d8e2ce;padding:8px 14px;margin:8px 8px 8px 0;border-radius:6px}
 .result-summary-panel .worm-tab[aria-pressed=true] {background:#e8f0e0}
 .result-summary-panel .phenotype-context,.result-summary-panel .movement-state,.result-summary-panel .metric-definitions {font-size:11px;line-height:1.9;color:#78896a;margin:12px 0}
+.summary-core-coverage {display:block;margin-top:9px;color:#536b5b;font-size:12px;line-height:1.5;font-variant-numeric:tabular-nums;text-wrap:balance}
 .result-summary-panel .movement-state {display:flex;justify-content:space-between;gap:15px;flex-wrap:wrap}
 .result-summary-panel .metric-definitions summary {cursor:pointer;padding:8px 0}
 .result-summary-panel #result-run-log {margin:18px 0}

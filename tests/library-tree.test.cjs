@@ -152,7 +152,8 @@ test('history arriving after library restore updates the current preview and ope
  const item={id:'saved',kind:'video',path:'experiment.mp4'}, calls=[];
  const context=vm.createContext({document,$,files:[item],runs:[],selected:()=>item,busy:false,
   WorkspaceLinks:require('../web/workspace-links.js'),window:{WorkspaceActions:{async run(path,body){calls.push([path,body.sample]);}}},
-  prepareToLeave(){},openSavedResult(){},editAnnotationSetup(){},refreshSession(){},renderFiles(){},renderResultNavigation(){}});
+  prepareToLeave(){},openSavedResult(){},editAnnotationSetup(){},refreshSession(){},renderFiles(){},renderResultNavigation(){},
+  exportSamples(){},canStart(){},recomputeExport(){}});
  vm.runInContext(studioPart('  function renderLinkedRuns()', '  async function editAnnotationSetup(')+
   studioPart('  window.StudioWorkspace={', '  async function start(item'),context);
  const refresh=runs=>context.window.StudioWorkspace.updateRuns(runs);

@@ -60,14 +60,27 @@ window.createChannelComparison = function ({request, post, getFiles, openRun}) {
       };
       const identity = document.createElement('div');
       identity.className = 'matrix-identity'; identity.append(label, action); name.append(identity); tr.append(name);
-      tr.insertCell().textContent = entry.counts.reduce((total, n) => total+n, 0);
+      const coverage = document.createElement('small');
+      const missing = entry.valid_frames === 0;
+      coverage.className = 'matrix-coverage';
+      coverage.textContent = entry.valid_frames == null ? '有效帧数未记录'
+        : missing ? '无有效帧，无法判断越线'
+        : '有效 ' + entry.valid_frames + ' / ' + (entry.valid_frames + entry.skipped_frames) + ' 帧';
+      coverage.title = entry.measurement_status;
+      name.append(coverage);
+      if (entry.warning) {
+        const warning = document.createElement('small');
+        warning.className = 'matrix-warning'; warning.textContent = entry.warning;
+        name.append(warning);
+      }
+      tr.insertCell().textContent = missing ? '—' : entry.counts.reduce((total, n) => total+n, 0);
       for (let i=0; i<channels; i++) {
         const cell = tr.insertCell();
         if (i >= entry.counts.length) { cell.textContent = '—'; cell.title = '此视频没有该通道'; continue; }
         const n = entry.counts[i], link = document.createElement('button');
         link.type = 'button'; link.className = n ? 'matrix-number has-count' : 'matrix-number';
-        link.textContent = n;
-        link.setAttribute('aria-label', entry.name + ' 通道 ' + (i+1) + '，' + n + ' 次');
+        link.textContent = missing ? '—' : n;
+        link.setAttribute('aria-label', entry.name + ' 通道 ' + (i+1) + '，' + (missing ? '无有效帧' : n + ' 次'));
         link.onclick = () => openRun(entry, i+1);
         cell.append(link);
       }

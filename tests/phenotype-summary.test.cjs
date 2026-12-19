@@ -27,6 +27,37 @@ test('comparison export has one row per worm, correct units and empty missing va
   worm(7,[metric('median_length_px',null,{unit:'px'}),metric('mean_speed_px_s',20,{unit:'px/s'})])]};
  assert.equal(metrics.csv(data),'"视频","源文件","任务","培养槽","线虫","总帧数","有效姿态帧","中位体长 (px)","平均运动速度 (px/s)","中位体长 · 有效帧数","平均运动速度 · 有效时长 (s)"\r\n"A.mp4","raw/A.mp4","A-v2","","1","120","100","505","0","5","0"\r\n"A.mp4","raw/A.mp4","A-v2","","7","120","100","","20","",""');
 });
+test('batch exports keep units, zeros and failures separate from missing measurements and legacy reports',()=>{
+ const items=['first','second','pixels','failed'].map(sample=>({sample,video_name:sample+'.mp4',status:sample==='failed'?'failed':'complete'}));
+ const reports={
+  first:{worms:[worm(1,[
+   metric('mean_speed_um_s',0,{unit:'μm/s',valid_frames:8,valid_duration_s:.7}),
+   metric('median_volume_estimate_um3',6.8,{unit:'μm³',status:'estimate',valid_frames:6}),
+   metric('circling_candidate_frames',0,{unit:'帧',label:'转圈候选帧数',status:'candidate',valid_frames:8})]),
+   worm(2,[metric('mean_speed_um_s',null,{unit:'μm/s',valid_frames:0,valid_duration_s:0})])]},
+  second:{worms:[worm(3,[metric('mean_speed_um_s',2,{unit:'μm/s'}),
+   metric('median_midbody_width_um',null,{recorded:false,coverage_fields:['valid_frames']})])]},
+  pixels:{worms:[worm(4,[metric('mean_speed_px_s',7,{unit:'px/s',valid_frames:10})])]},
+  failed:{error:'中断'}
+ };
+ const [header,...rows]=metrics.groupCsv(items,reports).split('\r\n').map(line=>line.slice(1,-1).split('","'));
+ assert.equal(rows.length,5);
+ assert.equal(new Set(header).size,header.length);
+ assert.ok(rows.every(row=>row.length===header.length));
+ assert.deepEqual(header.slice(9,14),['平均运动速度 (μm/s)','中位体积估算 (μm³)','转圈候选帧数 (帧)','中部体宽 (μm)','平均运动速度 (px/s)']);
+ const column=title=>rows.map(row=>row[header.indexOf(title)]);
+ assert.deepEqual(column('平均运动速度 (μm/s)'),['0','','2','','']);
+ assert.deepEqual(column('平均运动速度 (μm/s) · 有效帧数'),['8','0','未记录','未记录','未记录']);
+ assert.deepEqual(column('平均运动速度 (μm/s) · 有效时长 (s)'),['0.7','0','未记录','未记录','未记录']);
+ assert.deepEqual(column('平均运动速度 (μm/s) · 测量状态'),['实测','缺测','实测','未记录','未记录']);
+ assert.equal(column('平均运动速度 (px/s) · 有效帧数')[3],'10');
+ assert.equal(column('中位体积估算 (μm³) · 测量状态')[0],'估算');
+ assert.equal(column('转圈候选帧数 (帧) · 测量状态')[0],'候选');
+ assert.equal(column('中部体宽 (μm) · 有效帧数')[2],'未记录');
+ assert.equal(column('中部体宽 (μm) · 测量状态')[2],'未记录');
+ assert.equal(column('状态')[4],'失败');
+ assert.equal(column('说明')[4],'中断');
+});
 test('time series selects the requested worm and leaves missing measurements disconnected',()=>{
  const timeline={fps:2,frames:[[{worm_id:1,speed_px_s:10},{worm_id:7,speed_px_s:0}],[{worm_id:7,speed_px_s:null}],[{worm_id:7,speed_px_s:20}]]};
  const series=metrics.series(timeline,7,'speed_px_s');
@@ -37,9 +68,11 @@ test('default rendering keeps definitions in details and shows grouped compact r
  const nodes=new Map();
  function node(tag){return {tag,children:[],textContent:'',hidden:false,open:false,disabled:true,append(...items){this.children.push(...items)},replaceChildren(){this.children=[]},setAttribute(){},addEventListener(){},showModal(){this.open=true},close(){this.open=false}};}
  const document={getElementById(id){if(!nodes.has(id))nodes.set(id,node('div'));return nodes.get(id)},createElement:node};
- const data={fps:12,measurement_mode:'physical',worms:[worm(1,[metric('median_length_um',505,{valid_frames:100,definition:'有效帧中位数'}),metric('mean_speed_um_s',0,{unit:'μm/s',group:'motion'})])]};
+ const data={fps:12,measurement_mode:'physical',worms:[worm(1,[metric('median_length_um',505,{valid_frames:100,definition:'有效帧中位数'}),metric('mean_speed_um_s',0,{unit:'μm/s',group:'motion',valid_frames:8,valid_duration_s:0.7})])]};
  const context=vm.createContext({document,data});vm.runInContext(fs.readFileSync(path.join(__dirname,'../web/phenotype-results.js'),'utf8'),context);vm.runInContext('renderPhenotypes(data,"sample")',context);
  assert.equal(nodes.get('summary-core').children.length,4);
+ const coverage=nodes.get('summary-core').children.map(card=>card.children.at(-1).textContent);
+ assert.deepEqual(coverage,['有效 100 / 120 帧','此项未记录','有效 8 / 120 帧 · 0.7 秒','此项未记录']);
  assert.match(nodes.get('phenotype-context').textContent,/10 秒/);
  assert.match(nodes.get('phenotype-context').textContent,/有效姿态 100 \/ 120 帧/);
  assert.equal(nodes.get('growth-metrics').children.length,0);

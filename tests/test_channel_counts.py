@@ -15,6 +15,7 @@ from channel_counts import ChannelCounts, event_images, read, save
 from wormtracker.core.counter import count_crossings
 from workspace_http import PreviewFrameReader
 from workspace_library import register, select, listing
+from wormtracker.engine.base import FrameResult
 from wormtracker.engine.mog2 import MOG2Engine
 
 
@@ -36,6 +37,78 @@ def crossing_video(path, frames=130, up_start=27):
 
 
 class ChannelIntegration(unittest.TestCase):
+    def test_coverage_excludes_grid_loss_noise_and_background_relearning(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            video = root/'lanes.avi'
+            crossing_video(video, frames=23)
+            service = ChannelCounts(root)
+            self.addCleanup(service.close)
+            file = register(root, video)['id']
+            run = '20261125120000000000-00000001'
+            params = dict(num_channels=4, mask_top_ratio=.15, tripwire_ratio=.45, mask_bottom_ratio=.8)
+            state = dict(id=run, name=video.name, frame=0, file=file, settings=params)
+            normal = dict(channel_bounds=[], channel_width=120)
+            grids = [normal, RuntimeError('no grid')] + [normal]*18 + [dict(normal, channel_width=240)]*3
+
+            def process(frame, index, grid, counts, debounce):
+                return FrameResult([], {}, is_panic=index == 4)
+
+            with patch('channel_counts.locate_grid', side_effect=grids), \
+                    patch.object(MOG2Engine, 'process_frame', side_effect=process), \
+                    patch('channel_counts.opencv_gpu_name', return_value=None):
+                service.process(video, service.folder(file)/run, dict(state=state, paused=False))
+            self.assertEqual(state['status'], 'complete')
+            self.assertEqual((state['valid_frames'], state['skipped_frames']), (18, 5))
+            for reason in ('未识别到通道边界 1 帧', '噪声过高 1 帧', '重新学习背景 3 帧'):
+                self.assertIn(reason, state['warning'])
+            row, = service.comparison()
+            self.assertEqual((row['valid_frames'], row['skipped_frames']), (18, 5))
+            self.assertEqual(row['warning'], state['warning'])
+            self.assertEqual(row['counts'], [0]*4)
+            book = load_workbook(io.BytesIO(service.export(file, run)), read_only=True)
+            notes = dict(book['运行说明'].values)
+            self.assertEqual(notes['任务号'], run)
+            self.assertEqual([notes[k] for k in ('上边界（%）', '检测线（%）', '下边界（%）')], [15, 45, 80])
+            self.assertEqual((notes['有效帧数'], notes['跳过帧数']), (18, 5))
+            self.assertEqual(notes['跳过原因'], row['warning'])
+            self.assertIn('部分帧', notes['测量状态'])
+            self.assertEqual(book.active['B2'].value, 0)
+            book.close()
+            item = dict(file=file, run=run, name=video.name, status='complete', settings=params, error='')
+            pending = dict(item, status='pending', settings=dict(params, num_channels=6))
+            service.batch.record = dict(id='test', items=[item, pending])
+            batch = load_workbook(io.BytesIO(service.export_batch('test')), read_only=True)
+            header, measured, waiting = batch.active.values
+            self.assertEqual(measured[9:15], (0, 0, 0, 0, None, None))
+            self.assertEqual(measured[15:], tuple(notes[k] for k in header[15:]))
+            self.assertIsNone(waiting[6])
+            self.assertIsNone(waiting[16])
+            batch.close()
+
+    def test_run_notes_distinguish_full_zero_unmeasured_and_legacy(self):
+        with tempfile.TemporaryDirectory() as directory:
+            service = ChannelCounts(Path(directory))
+            self.addCleanup(service.close)
+            file, run = 'a'*32, '20261125120000000000-00000001'
+            task = dict(id=run, name='=1+1.avi', status='complete', counts=[0], frame=8)
+            for extra, expected, valid in [
+                    (dict(valid_frames=8, skipped_frames=0), '全片未观察到越线', 8),
+                    (dict(valid_frames=0, skipped_frames=8, warning='噪声过高'), '无有效帧', 0),
+                    (dict(warning='有 2 帧未识别到通道边界，已跳过。'), '未记录', '未记录'),
+                    (dict(valid_frames=8, skipped_frames=2), '未记录', '未记录')]:
+                save(service.folder(file)/run/'state.json', dict(task, **extra))
+                book = load_workbook(io.BytesIO(service.export(file, run)), read_only=True)
+                self.assertEqual(book.sheetnames, ['通道计数', '运行说明'])
+                notes = dict(book['运行说明'].values)
+                self.assertEqual(book['运行说明']['B1'].data_type, 's')
+                self.assertIn(expected, notes['测量状态'])
+                self.assertEqual(notes['有效帧数'], valid)
+                self.assertEqual(notes['检测线（%）'], '未记录')
+                if 'warning' in extra:
+                    self.assertEqual(notes['跳过原因'], extra['warning'])
+                book.close()
+
     def test_review_and_replay_use_the_grid_version_of_the_original_run(self):
         from channel_runs import new_run
         with tempfile.TemporaryDirectory() as directory:
@@ -373,12 +446,19 @@ class ChannelIntegration(unittest.TestCase):
                 self.assertEqual(sheet['B7'].value,1)
                 self.assertEqual(book['越线明细'].max_row, 2)
                 self.assertEqual([c.value for c in book['越线明细'][2]][:3], [1, 4, event['frame']])
+                detail = book['越线明细'][2]
+                self.assertEqual(detail[12].value, event['frame'] - 1)
+                self.assertEqual(detail[13].value, detail[10].value - 1)
+                self.assertAlmostEqual(detail[3].value, event['time_s'])
                 book.close()
                 for channel, total in [(4, 1), (2, 0)]:
                     scoped = load_workbook(io.BytesIO(other.export(file, first, channel)), read_only=True)
                     self.assertEqual(scoped.active['B2'].value, total)
                     self.assertEqual(scoped.active.max_row, 4)
                     self.assertEqual(scoped['越线明细'].max_row, total + 1)
+                    notes = dict(scoped['运行说明'].values)
+                    self.assertEqual(notes['导出范围'], f'通道 {channel:02d}')
+                    self.assertEqual('未观察到越线' in notes['测量状态'], not total)
                     scoped.close()
                 self.assertEqual(other.comparison()[0]['counts'], [0,0,0,1])
                 next_run = other.action(file,'start',{'settings':cfg})['task']['id']
@@ -394,11 +474,16 @@ class ChannelIntegration(unittest.TestCase):
                     other.frames(file,first,1,4)
                 path = other.folder(file)/first/'state.json'
                 old = read(path)
+                old['events'][0]['prev_frame'] = event['frame'] - 3
+                save(path,old)
+                gap = load_workbook(io.BytesIO(other.export(file, first)), read_only=True)
+                self.assertEqual(gap['越线明细']['N2'].value, event['frame'] - 4)
+                gap.close()
                 del old['events']
                 save(path,old)
                 self.assertNotIn('events', other.state(file,first)['task'])
                 legacy = load_workbook(io.BytesIO(other.export(file,first)),read_only=True)
-                self.assertEqual(legacy.sheetnames, ['通道计数'])
+                self.assertEqual(legacy.sheetnames, ['通道计数', '运行说明'])
                 legacy.close()
             finally:
                 other.close()

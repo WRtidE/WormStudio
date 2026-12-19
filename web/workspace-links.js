@@ -161,7 +161,7 @@
         if (horizontal) {
           const max = floating ? (west ? g.x+g.width-8 : area.width-g.x-8) : area.width-16;
           preferred.width = Math.max(Math.min(minWidth,max), Math.min(max,g.width+(west?-dx:dx)));
-          if (floating) preferred.x = west ? g.x+g.width-preferred.width : g.x;
+          if (floating && !panel.classList.contains('is-pinned')) preferred.x = west ? g.x+g.width-preferred.width : g.x;
         }
         if (vertical) {
           const max = floating ? (north ? g.y+g.height-8 : area.height-g.y-8) : area.height-16;
@@ -202,6 +202,35 @@
     window.addEventListener('resize',apply);panel.addEventListener('panelresize',apply);
     const result = {key,apply,save,reset,restore,bind,preferred};controllers.add(result);layouts.set(panel,result);apply();return result;
   }
+  function mountAnnotationPanel(panel, layout, grip, swap) {
+    // Old workspaces have saved floating coordinates. Use those only on request.
+    const key = 'worm-annotation-floating';
+    const pin = panel.ownerDocument.createElement('button');
+    pin.type = 'button';
+    pin.className = 'floating-pin';
+    swap.before(pin);
+    const dragTitle = grip.title;
+    function display(pinned) {
+      panel.classList.toggle('is-pinned', pinned);
+      grip.disabled = pinned;
+      grip.title = pinned ? '' : dragTitle;
+      pin.textContent = pinned ? '浮动' : '固定';
+      pin.title = pinned ? '将标注工具浮在画面上' : '将标注工具固定在画面右侧';
+      pin.setAttribute('aria-label', pin.title);
+      panel.querySelector('.resize-w').tabIndex = pinned ? 0 : -1;
+      layout.apply();
+    }
+    pin.onclick = () => {
+      const floating = panel.classList.contains('is-pinned');
+      sessionStorage.setItem(key, String(floating));
+      display(!floating);
+    };
+    const unsubscribe = store.subscribe(kind => {
+      if (kind === 'reset') { sessionStorage.removeItem(key); display(true); }
+    });
+    window.addEventListener('pagehide', unsubscribe, {once:true});
+    display(sessionStorage.getItem(key) !== 'true');
+  }
   function mountPanels(doc = document) {
     doc.querySelectorAll('[data-floating-panel]').forEach((panel, index) => {
       if (panel.querySelector(':scope > .floating-bar')) return;
@@ -218,6 +247,7 @@
       const toggle = doc.createElement('button'); toggle.type = 'button'; toggle.className = 'floating-toggle';
       toggle.setAttribute('aria-controls', content.id);bar.append(grip,swap,reset,toggle);panel.prepend(bar);
       const layout = makeLayout(panel,{floating:true});layout.bind(grip,'move');
+      if (panel.id === 'annotation-panel') mountAnnotationPanel(panel,layout,grip,swap);
       swap.onclick = () => {
         const area=panel.offsetParent;if(!area)return;
         layout.preferred.x=panel.offsetLeft<area.clientWidth/2?area.clientWidth-panel.offsetWidth-12:12;
@@ -310,8 +340,6 @@
     const unsubscribe=store.subscribe(kind=>controllers.forEach(item=>kind==='reset'?item.reset(false):item.restore(readLayout(item.key))));
     window.addEventListener('pagehide',unsubscribe);
     const mount=()=>{mountPanels();mountDock(document);
-      const toolbar=document.querySelector('.viewer>.viewer-toolbar'),more=document.querySelector('.annotation-more');
-      if(toolbar&&more)new ResizeObserver(()=>{more.style.top=(toolbar.offsetTop+toolbar.offsetHeight+8)+'px';}).observe(toolbar);
       const focus=document.getElementById('focus-canvas');if(focus)focus.onclick=()=>setFocusMode(!document.body.classList.contains('canvas-focus'));
       const feedback=document.getElementById('layout-feedback');
       if(feedback){const update=()=>{feedback.hidden=!store.status;feedback.querySelector('span').textContent=store.status;};window.addEventListener('workspace-layout-status',update);feedback.querySelector('button').onclick=()=>void store.flush();update();}

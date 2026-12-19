@@ -24,6 +24,61 @@ BASE = WormTrackerConfig.from_yaml(Path(__file__).parent/'wormtracker/defaults.y
 FIELDS = ('num_channels', 'mask_top_ratio', 'tripwire_ratio', 'mask_bottom_ratio')
 DEFAULTS = {key: getattr(BASE, key) for key in FIELDS}
 GRID_VERSION = 2
+UNRECORDED = '未记录'
+OBSERVATION_COLUMNS = ('测量状态', '有效帧数', '跳过帧数', '跳过原因')
+
+
+def observation(state, total):
+    """Historical runs can have a warning without a measured frame count."""
+    valid, skipped = state.get('valid_frames'), state.get('skipped_frames')
+    if (type(valid) is not int or type(skipped) is not int or min(valid, skipped) < 0
+            or valid + skipped != state.get('frame')):
+        valid = skipped = None
+        status = '有效范围未记录'
+    elif valid == 0:
+        status = '无有效帧，无法判断是否越线'
+    elif skipped:
+        status = '部分帧参与计数' if total else '部分帧参与计数，有效帧内未观察到越线'
+    else:
+        status = '全片参与计数' if total else '全片未观察到越线'
+    return dict(valid_frames=valid, skipped_frames=skipped, measurement_status=status,
+                warning=state.get('warning') or '')
+
+
+def observation_values(state, total):
+    info = observation(state, total)
+    valid, skipped = info['valid_frames'], info['skipped_frames']
+    reason = info['warning'] or ('无' if skipped == 0 else UNRECORDED)
+    if valid is None:
+        valid = skipped = UNRECORDED
+    return info['measurement_status'], valid, skipped, reason
+
+
+def add_run_notes(book, state, channel, total):
+    from openpyxl.styles import Alignment, Font, PatternFill
+    sheet = book.create_sheet('运行说明')
+    config = state.get('settings') or {}
+    scope = '全部通道' if channel is None else f'通道 {channel:02d}'
+    rows = [('视频', state['name']), ('任务号', state['id']), ('导出范围', scope),
+            *zip(OBSERVATION_COLUMNS, observation_values(state, total)),
+            ('解码帧数', state.get('frame')), ('帧率（帧/秒）', state.get('fps')),
+            ('通道数', len(state['counts']))]
+    for label, key in zip(('上边界（%）', '检测线（%）', '下边界（%）'), FIELDS[1:]):
+        ratio = config.get(key)
+        rows.append((label, round(100 * ratio, 6) if ratio is not None else None))
+    rows.extend([('位置说明', '从画面顶部向下，按画面高度的百分比记录。'),
+                 ('有效帧说明', '参与越线检测的帧。通道定位失败、背景重新学习和噪声过高的帧不计入。'),
+                 ('帧号说明', '工作台从第 0 帧开始，原越线帧和前次观测帧从第 1 帧开始。')])
+    sheet.column_dimensions['A'].width = 21
+    sheet.column_dimensions['B'].width = 76
+    for i, (label, value) in enumerate(rows, 1):
+        key = sheet.cell(i, 1, label)
+        key.font = Font(bold=True, color='27503D')
+        key.fill = PatternFill('solid', fgColor='EAF3ED')
+        cell = sheet.cell(i, 2, value if value is not None else UNRECORDED)
+        if isinstance(cell.value, str):
+            cell.data_type = 's'
+        cell.alignment = Alignment(horizontal='left', wrap_text=True)
 
 
 def settings(data):
@@ -464,7 +519,8 @@ class ChannelCounts:
     def _count_video(self, source, folder, job, gpu, fallback):
         state = job['state']
         cap = None
-        idx, cooldown, valid = 0, 0, 0
+        idx, cooldown = 0, 0
+        missing, recovering, noisy = 0, 0, 0
         checkpoint = state['frame']
         grid = None
         baseline, last = None, 0
@@ -502,16 +558,17 @@ class ChannelCounts:
                 try:
                     grid = locate_grid(frame, config, reference, legacy)
                 except RuntimeError:
+                    missing += 1
                     grid = {'channel_bounds': []}
                     engine.reset()
                     debounce.clear()
                 else:
-                    valid += 1
                     if idx >= config.init_frame_index and baseline is None:
                         baseline = grid['channel_width']
                     if baseline and abs(grid['channel_width'] - baseline) / baseline > config.grid_mutation_tolerance:
                         cooldown = config.cooldown_frames
                     if cooldown:
+                        recovering += 1
                         engine.warmup(frame, grid.get('offset_x', 0))
                     else:
                         result = engine.process_frame(frame, idx, grid, counts, debounce)
@@ -523,6 +580,7 @@ class ChannelCounts:
                             for event in result.crossing_events:
                                 events.append(dict(event, id=len(events)+1, frame=idx, time_s=seconds))
                         if result.is_panic:
+                            noisy += 1
                             engine.reset()
                             debounce.clear()
                             engine.warmup(frame, grid.get('offset_x', 0))
@@ -538,15 +596,21 @@ class ChannelCounts:
                                      events=events.copy(), picture=snap)
                         save(folder/'state.json', state)
                     last = now
-            if not self.closed and not valid:
+            if not self.closed and missing == idx:
                 raise ValueError('未能识别通道边界，请检查视频')
             if idx and idx >= checkpoint:
                 final = dict(frame=idx, frames=length, fps=fps, grid_registration=reference is not None, counts=list(counts.values()),
                              events=events, picture=picture(last_frame, grid))
             else:
                 final = {}
-            if not self.closed and valid < idx:
-                final['warning'] = f'有 {idx-valid} 帧未识别到通道边界，已跳过。'
+            if not self.closed:
+                skipped = missing + recovering + noisy
+                final.update(valid_frames=idx-skipped, skipped_frames=skipped)
+                if skipped:
+                    reasons = ((missing, '未识别到通道边界'), (recovering, '通道宽度变化后重新学习背景'),
+                               (noisy, '画面噪声过高'))
+                    detail = '、'.join(f'{reason} {n} 帧' for n, reason in reasons if n)
+                    final['warning'] = f'已跳过 {skipped} 帧（{detail}）。'
             final['status'] = 'interrupted' if self.closed else 'complete'
             return final
         finally:
@@ -609,7 +673,8 @@ class ChannelCounts:
                 if state.get('status') == 'complete':
                     removed = path.with_name('comparison-hidden').is_file()
                     if include_removed or not removed:
-                        row = dict(file=folder.name, run=state['id'], name=state['name'], counts=state['counts'])
+                        row = dict(file=folder.name, run=state['id'], name=state['name'], counts=state['counts'],
+                                   **observation(state, sum(state['counts'])))
                         if include_removed:
                             row['removed'] = removed
                         rows.append(row)
@@ -623,28 +688,36 @@ class ChannelCounts:
             rows = [row.copy() for row in self.batch.record['items']]
             paused = {file for file, job in self.jobs.items() if job['paused']}
         from openpyxl import Workbook
+        from openpyxl.utils import get_column_letter
         book = Workbook()
         sheet = book.active
         sheet.title = '批量通道计数'
         max_channels = max(row['settings']['num_channels'] for row in rows)
         sheet.append(['视频','状态','通道数','上边界（%）','计数线（%）','下边界（%）','累计通过','说明','计数记录']
-                     + [f'通道 {n:02d}' for n in range(1, max_channels+1)])
+                     + [f'通道 {n:02d}' for n in range(1, max_channels+1)] + list(OBSERVATION_COLUMNS))
         labels = dict(complete='已完成', failed='失败', running='处理中', interrupted='中断', pending='等待计数', skipped='已取消')
         for index, row in enumerate(rows, start=2):
             config = row['settings']
             counts = []
+            coverage = ('尚无完成结果', None, None, None)
+            total = None
             if row['status'] == 'complete':
-                counts = read(self.folder(row['file'])/row['run']/'state.json')['counts']
+                state = read(self.folder(row['file'])/row['run']/'state.json')
+                counts = state['counts']
+                total = sum(counts)
+                coverage = observation_values(state, total)
             label = '计数已暂停' if row['status']=='running' and row['file'] in paused else labels[row['status']]
             sheet.append([row['name'], label, config['num_channels'],
                           *[round(100*config[k], 2) for k in FIELDS[1:]],
-                          sum(counts) if counts else None, row['error'], row['run'], *counts])
-            for col in (1,8,9):
+                          total, row['error'], row['run'], *counts, *([None] * (max_channels-len(counts))), *coverage])
+            for col in (1, 8, 9, 13 + max_channels):
                 sheet.cell(index, col).data_type = 's'
         sheet.freeze_panes = 'C2'
         sheet.auto_filter.ref = sheet.dimensions
         for column, width in [('A',36),('B',14),('H',45),('I',32)]:
             sheet.column_dimensions[column].width = width
+        for column, width in enumerate((42, 14, 14, 75), 10 + max_channels):
+            sheet.column_dimensions[get_column_letter(column)].width = width
         out = io.BytesIO()
         book.save(out)
         return out.getvalue()
@@ -659,10 +732,10 @@ class ChannelCounts:
         sheet.title = '通道计数'
         sheet.append(['视频', state['name']])
         sheet['B1'].data_type = 's'
-        if channel is None:
-            sheet.append(['累计通过', sum(state['counts'])])
-        else:
-            sheet.append([f'通道 {channel:02d} 越线次数', state['counts'][channel - 1]])
+        sheet.column_dimensions['A'].width = 21
+        sheet.column_dimensions['B'].width = 48
+        total = sum(state['counts']) if channel is None else state['counts'][channel - 1]
+        sheet.append(['累计通过' if channel is None else f'通道 {channel:02d} 越线次数', total])
         sheet.append(['通道', '数量'])
         for i, count in enumerate(state['counts'], 1):
             if channel is None or i == channel:
@@ -670,19 +743,25 @@ class ChannelCounts:
         if 'events' in state:
             detail = book.create_sheet('越线明细')
             detail.append(['记录号', '通道', '越线帧（从 1 开始）', '视频时间（秒）', '轨迹号',
-                           '前次 X（px）', '前次 Y（px）', '越线 X（px）', '越线 Y（px）', '检测线 Y（px）', '前次观测帧（从 1 开始）', '越线判据'])
+                           '前次 X（px）', '前次 Y（px）', '越线 X（px）', '越线 Y（px）', '检测线 Y（px）', '前次观测帧（从 1 开始）', '越线判据',
+                           '工作台帧号（从 0 开始）', '工作台前次观测帧号（从 0 开始）'])
+            row_number = 1
             for event in state['events']:
                 if channel is not None and event['channel'] != channel:
                     continue
+                row_number += 1
+                previous = event.get('prev_frame', event['frame'] - 1)
                 detail.append([event[key] for key in ('id', 'channel', 'frame', 'time_s', 'track',
                                                       'prev_x', 'prev_y', 'x', 'y', 'line_y')]
-                              + [event.get('prev_frame', event['frame'] - 1),
+                              + [previous,
                                  {'temporal_centroid': '局部帧差质心', 'lower_body': '虫体下缘'}.get(
-                                     event.get('marker'), '质心')])
+                                     event.get('marker'), '质心'), event['frame'] - 1, previous - 1])
+                detail.cell(row_number, 4).number_format = '0.000'
             detail.freeze_panes = 'A2'
             detail.auto_filter.ref = detail.dimensions
-            for col in 'ABCDEFGHIJKL':
-                detail.column_dimensions[col].width = 18 if col == 'D' else 15
+            for col, width in zip('ABCDEFGHIJKLMN', (12, 10, 24, 18, 12, 16, 16, 16, 16, 18, 27, 18, 27, 34)):
+                detail.column_dimensions[col].width = width
+        add_run_notes(book, state, channel, total)
         out = io.BytesIO()
         book.save(out)
         return out.getvalue()

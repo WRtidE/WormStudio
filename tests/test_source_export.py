@@ -33,6 +33,20 @@ class SourceExportTests(unittest.TestCase):
             with patch.multiple(export_source, ROOT=root, TOP=(), DOCS=(), CONFIG=()):
                 self.assertEqual(export_source.source_files(), [public])
 
+    def test_web_page_requires_its_relative_scripts_in_export(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            web = root / 'web'
+            web.mkdir()
+            (web / 'studio.html').write_text(
+                '<script src="/annotation.js"></script>'
+                '<script src="https://example.org/external.js"></script>'
+                '<script defer src="./review-export.js?v=1"></script>', encoding='utf-8')
+            with self.assertRaisesRegex(ValueError, r'missing local script: web/studio\.html -> \./review-export\.js'):
+                check_source.check(root)
+            (web / 'review-export.js').write_text('const ReviewExport = {};', encoding='utf-8')
+            check_source.check(root)
+
     def test_public_example_allowed_and_runtime_settings_rejected(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder).resolve()

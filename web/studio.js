@@ -132,6 +132,7 @@
     if(chosen)$('#current-name').textContent=chosen.name;
     const display=live?{...progress,group:g}:report?{status:'complete',sample:chosen.sample,phenotypes:report,video_name:chosen.video_name,summaryOnly:true,video_path:chosen.video_path,group:g,artifacts:report.videos || []}: {status:'ready'};
     window.StudioResults.update(display);
+    window.StudioResults.updateExportBadges();
     const index=completed.indexOf(chosen);
     $('#result-switcher').hidden=completed.length<2;
     $('#result-switcher .result-scope-label').textContent='批次内';
@@ -224,12 +225,37 @@
     finally{exportingVideo=false;renderResultNavigation();}
   };
   $('#return-group').onclick=()=>{viewGroup('');if(!ResultNavigation.group(progress).length&&progress?.status!=='complete')showView(progress?.sample?'progress':'preview');};
+  function exportSamples(){
+    const items=resultItems(), selected=items.find(i=>i.sample===pickedSample);
+    const group=new Set(), video=new Set();
+    for(const item of items){
+      if(item.status!=='complete')continue;
+      group.add(item.sample);
+      if(selected && sourceKey(item)===sourceKey(selected))video.add(item.sample);
+    }
+    return {group,video};
+  }
   for(const [id,whole] of [['export-video',false],['export-group',true]]){
     $('#'+id).onclick=()=>{
       const all=resultItems(),selected=all.find(i=>i.sample===pickedSample);
       const items=whole?all:all.filter(i=>selected&&sourceKey(i)===sourceKey(selected));
-      if(items.length&&reportsReady)SummaryMetrics.download(SummaryMetrics.groupCsv(items,chamberReports),(whole?'批次_'+(groupId()||'结果'):selected.video_name)+'_指标');
+      if(!items.length || !reportsReady)return;
+      const reports=chamberReports, name=(whole?'批次_'+(groupId()||'结果'):selected.video_name)+'_指标';
+      window.StudioResults.exportMetrics({
+        samples:exportSamples()[whole?'group':'video'],label:whole?'批次汇总':'本视频汇总',
+        download:results=>SummaryMetrics.download(SummaryMetrics.groupCsv(...ReviewExport.revisedBatch(items,reports,results)),name)
+      });
     };
+  }
+  async function recomputeExport(groups,signal,notify){
+    if(!canStart())throw Error('当前任务结束后才能重算。');
+    busy=true;resultRevision++;
+    try{
+      return await ReviewExport.recompute(groups,progress,jsonRequest,signal,notify);
+    }finally{
+      busy=false;
+      await refreshSession({});
+    }
   }
   async function openSavedResult(sample) {
     if(busy)throw Error('正在切换任务，请稍候');
@@ -811,7 +837,7 @@
       showView(next);
     }
   }
-  window.StudioWorkspace={prepareToLeave,openSavedResult,editAnnotationSetup,refreshSession,updateRuns(data){
+  window.StudioWorkspace={prepareToLeave,openSavedResult,editAnnotationSetup,refreshSession,exportSamples,canStart,recomputeExport,updateRuns(data){
     runs=data;
     const known=new Set(files.map(file=>file.id));
     for(const run of runs){if(run.file&&!known.has(run.file.id)){files.push(run.file);known.add(run.file.id);}}
@@ -854,6 +880,7 @@
       const batchEnded=!!progress?.batch?.running && !data.batch?.running;
       if (!connected && view === 'progress') sessionStatus('');
       progress = data; connected = true;
+      window.StudioResults?.trackApplication(data);
       if(setupSession && (data.sample!==setupSession.sample || data.status!=='preparing'))setupSession=null;
       window.EvaluationUI?.setToken(data.token);
       $('#connection-label').textContent = '本地服务已连接';
@@ -1107,7 +1134,7 @@
     void droppedFiles(event.dataTransfer);
   });
   window.addEventListener('beforeunload',event=>{
-    if(pendingUploads || frame.contentWindow?.AnnotationDraft?.dirty()){event.preventDefault();event.returnValue='';}
+    if(pendingUploads || channel.hasUnsavedDrafts() || frame.contentWindow?.AnnotationDraft?.dirty()){event.preventDefault();event.returnValue='';}
   });
   renderFiles(); renderActions();
   async function restoreLibrary(){

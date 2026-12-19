@@ -1,5 +1,6 @@
-"""Check a source export for private paths, large artifacts and broken doc links."""
+"""Check a source export for private paths, artifacts and missing local references."""
 import argparse
+from html.parser import HTMLParser
 from pathlib import Path
 import re
 from urllib.parse import unquote, urlsplit
@@ -9,6 +10,16 @@ FORBIDDEN_PARTS={'.git','__pycache__','.venv','validation','outputs','evaluation
 PRIVATE_PATH=re.compile(r'(?i)[A-Z]:[/\\](?:Users|Anaconda|Program Files)[/\\]')
 SECRET=re.compile(r'-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----|(?:ghp_|github_pat_)[A-Za-z0-9_]{25,}|AKIA[0-9A-Z]{16}')
 TUTORIAL_GIFS = {'docs/screenshots/channel-counting-quickstart.gif', 'docs/screenshots/phenotype-quickstart.gif'}
+
+
+class ScriptReferences(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.sources = []
+
+    def handle_starttag(self, tag, attrs):
+        if tag == 'script' and (src := dict(attrs).get('src')):
+            self.sources.append(src)
 
 
 def check(root):
@@ -46,6 +57,18 @@ def check(root):
         try:text=p.read_text(encoding='utf-8-sig')
         except UnicodeError:errors.append(f'non-text file: {rel}');continue
         if PRIVATE_PATH.search(text) or SECRET.search(text):errors.append(f'private path or credential pattern: {rel}')
+        if rel.parts[0] == 'web' and p.suffix == '.html':
+            scripts = ScriptReferences()
+            scripts.feed(text)
+            scripts.close()
+            for target in scripts.sources:
+                url = urlsplit(target)
+                # Root-relative URLs can be server aliases, e.g. /annotation.js.
+                if url.scheme or url.netloc or not url.path or url.path.startswith('/'):
+                    continue
+                dest = (p.parent / unquote(url.path)).resolve()
+                if not dest.is_relative_to(root.resolve()) or not dest.is_file():
+                    errors.append(f'missing local script: {rel.as_posix()} -> {target}')
         if p.suffix=='.md':
             for target in re.findall(r'\]\(([^)]+)\)',text):
                 target=target.split(' "',1)[0].strip('<>');url=urlsplit(target)

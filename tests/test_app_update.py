@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 import zipfile
 
@@ -14,6 +15,29 @@ SCRIPT = Path(__file__).resolve().parents[1] / 'src/platforms/app_update.ps1'
 
 @unittest.skipUnless(sys.platform == 'win32', 'Windows update helper')
 class AppUpdateTests(unittest.TestCase):
+    @staticmethod
+    def compile_app(executable, body):
+        code = ('using System; using System.IO; using System.Diagnostics; '
+                'public class App { public static int Main() { ' + body + ' } }')
+        script = executable.parent/'compile.ps1'
+        script.write_text("param($Output)\nAdd-Type -TypeDefinition '" + code +
+                          "' -OutputAssembly $Output -OutputType WindowsApplication\n")
+        subprocess.run(['powershell.exe', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',
+                        str(script), str(executable)], check=True, capture_output=True, timeout=30)
+
+    @staticmethod
+    def wait_for_exit(executable):
+        # Windows locks a running image against writes. Wait before removing its temporary directory.
+        deadline = time.monotonic() + 5
+        while True:
+            try:
+                with executable.open('r+b'):
+                    return
+            except PermissionError:
+                if time.monotonic() >= deadline:
+                    raise
+                time.sleep(.05)
+
     def run_helper(self, root, entries, prepare=True):
         archive = root / 'update.zip'
         with zipfile.ZipFile(archive, 'w') as package:
@@ -59,18 +83,58 @@ class AppUpdateTests(unittest.TestCase):
             self.assertEqual((root/'App/old.txt').read_text(), 'preserve')
             self.assertFalse((root/'.App.updates/stage-abc').exists())
 
+    def test_early_exit_restores_previous_app_and_keeps_prior_backup(self):
+        for sends_ready in (False, True):
+            with self.subTest(sends_ready=sends_ready), tempfile.TemporaryDirectory() as folder:
+                root = Path(folder)
+                app, cache = root/'App', root/'.App.updates'
+                app.mkdir()
+                self.compile_app(app/'WormStudio.exe', 'return 0;')
+                old = (app/'WormStudio.exe').read_bytes()
+                stage = cache/'stage-abc'
+                stage.mkdir(parents=True)
+                previous = cache/'previous-001'
+                previous.mkdir()
+                (previous/'keep.txt').write_text('prior backup')
+                (cache/'last-backup.txt').write_text(previous.name)
+                code = """
+                    string root = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "..");
+                    string id = Environment.GetEnvironmentVariable("WORM_STUDIO_UPDATE_ID");
+                    File.WriteAllText(Path.Combine(root, "attempted.txt"), id);
+                """
+                if sends_ready:
+                    code += """
+                        File.WriteAllText(Path.Combine(root, "ready"), Process.GetCurrentProcess().Id + ":9.0.0");
+                        System.Threading.Thread.Sleep(360);
+                    """
+                self.compile_app(stage/'WormStudio.exe', code + 'return 17;')
+                result = self.run_helper(root, {}, prepare=False)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual((root/'attempted.txt').read_text(), 'abc')
+                self.wait_for_exit(app/'WormStudio.exe')
+                self.assertEqual((app/'WormStudio.exe').read_bytes(), old)
+                self.assertEqual((previous/'keep.txt').read_text(), 'prior backup')
+                self.assertEqual((cache/'last-backup.txt').read_text(), previous.name)
+                log = (root/'result.log').read_text(encoding='utf-8-sig')
+                self.assertIn('Exit code: 17', log)
+                self.assertNotIn('Updated successfully', log)
+
     @unittest.skipUnless(shutil.which('node'), 'Node required to test the desktop handoff')
     def test_desktop_handoff_survives_parent_exit_and_starts_new_executable(self):
-        import time
         with tempfile.TemporaryDirectory(prefix='WormStudio 更新 ') as folder:
             root = Path(folder)
             (root/'App').mkdir()
             (root/'App/old.txt').write_text('preserve')
-            code = 'public class App { public static void Main() { System.IO.File.WriteAllText(System.IO.Path.Combine(System.AppDomain.CurrentDomain.BaseDirectory, "started.txt"), "new"); } }'
-            script = root/'compile.ps1'
-            script.write_text('param($Output)\nAdd-Type -TypeDefinition \''+code+"' -OutputAssembly $Output -OutputType WindowsApplication\n")
-            subprocess.run(['powershell.exe', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',
-                            str(script), str(root/'fixture.exe')], check=True, capture_output=True, timeout=30)
+            self.compile_app(root/'fixture.exe', """
+                string app = AppDomain.CurrentDomain.BaseDirectory;
+                string id = Environment.GetEnvironmentVariable("WORM_STUDIO_UPDATE_ID");
+                if (String.IsNullOrEmpty(id)) return 1;
+                string job = Path.Combine(app, "..", "profile", "updates", id);
+                File.WriteAllText(Path.Combine(job, "ready"), Process.GetCurrentProcess().Id + ":9.0.0");
+                File.WriteAllText(Path.Combine(app, "started.txt"), id);
+                System.Threading.Thread.Sleep(1500);
+                return 0;
+            """)
             archive = root/'update.zip'
             with zipfile.ZipFile(archive, 'w') as package:
                 package.write(root/'fixture.exe', 'WormStudio/WormStudio.exe')
@@ -96,7 +160,10 @@ class AppUpdateTests(unittest.TestCase):
             deadline = time.monotonic()+15
             while (not marker.exists() or old_backup.exists()) and time.monotonic() < deadline:
                 time.sleep(0.05)
-            self.assertEqual(marker.read_text(), 'new')
+            job, = (root/'profile/updates').iterdir()
+            self.wait_for_exit(root/'App/WormStudio.exe')
+            self.assertEqual(marker.read_text(), job.name)
+            self.assertIn('Updated successfully', (job/'result.log').read_text(encoding='utf-8-sig'))
             self.assertFalse(old_backup.exists())
             self.assertEqual((cache/'user-file').read_text(), 'keep')
             backups = list((root/'.App.updates').glob('previous-*/old.txt'))

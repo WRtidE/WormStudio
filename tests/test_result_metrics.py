@@ -63,6 +63,26 @@ class PhenotypeResultTests(unittest.TestCase):
         self.assertEqual([m['count'] for m in result['movement']],[None,None,None])
         self.assertIn('不足 5 s',result['movement'][2]['note'])
 
+    def test_export_coverage_follows_each_measurement_and_marks_absent_fields(self):
+        row = dict(worm_id=1, frames=10, valid_frames=9, mask_valid_frames=10,
+                   mean_speed_method='path_over_observed_time', mean_speed_um_s=0, speed_valid_frames=3,
+                   path_valid_frames=8, path_valid_duration_s=.7, median_length_um=598, length_valid_frames=9,
+                   median_body_extension=None, extension_valid_frames=0, direction_observed_s=0)
+        metrics = {m['key']: m for m in self.present(row)['metrics']}
+        speed = metrics['mean_speed_um_s']
+        self.assertEqual(speed['coverage_fields'], ['valid_frames', 'valid_duration_s'])
+        self.assertEqual((speed['valid_frames'], speed['valid_duration_s']), (8, .7))
+        self.assertEqual((speed['value'], speed['status']), (0, 'measured'))
+        self.assertEqual(metrics['median_length_um']['valid_frames'], 9)
+        self.assertEqual(metrics['forward_duration_s']['coverage_fields'], ['valid_duration_s'])
+        extension = metrics['median_body_extension']
+        self.assertTrue(extension['recorded'])
+        self.assertEqual((extension['status'], extension['valid_frames']), ('missing', 0))
+        width = metrics['median_midbody_width_um']
+        self.assertFalse(width['recorded'])
+        self.assertIsNone(width['valid_frames'])
+        self.assertEqual(width['coverage_fields'], ['valid_frames'])
+
     def test_confirmed_zero_frequency_is_a_measured_zero(self):
         row=dict(worm_id=1,frames=120,valid_frames=120,mask_valid_frames=120,
                  head_status='confirmed_by_user_point',directional_bends_per_min=0,

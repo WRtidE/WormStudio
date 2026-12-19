@@ -92,15 +92,21 @@ test('a running or failed last chamber keeps earlier results visible, including 
 function headReview(){
   const source=fs.readFileSync(require.resolve('../web/studio-results.js'),'utf8');
   const buttons=new Map(),calls=[],refreshes=[];
-  function node(){return {disabled:false,children:[],append(...items){this.children.push(...items)},replaceChildren(){this.children=[]}};}
+  function node(){return {disabled:false,children:[],dataset:{},append(...items){this.children.push(...items)},replaceChildren(){this.children=[]},
+    showModal(){this.open=true;},close(){this.open=false;}};}
   const el=id=>{if(!buttons.has(id))buttons.set(id,node());return buttons.get(id);};
   const video={seeking:false,readyState:4,pause(){this.paused=true;}};
   const context=vm.createContext({el,video,timeline:{sample:'first'},latest:{sample:'first',token:'session'},worm:2,position:37,
-    submittingHead:false,rowAt:()=>({head_review_allowed:true}),document:{createElement:node},
-    text:(id,value)=>{el(id).textContent=value;},window:{addEventListener(){},StudioWorkspace:{refreshSession:async r=>refreshes.push(r)}},
+    submittingHead:false,headAnchors:{},rowAt:()=>({head_review_allowed:true}),document:{createElement:node},
+    ReviewExport:require('../web/review-export.js'),AbortController,renderPhenotypes:{selected:()=>2},
+    text:(id,value)=>{el(id).textContent=value;},window:{addEventListener(){},StudioWorkspace:{
+      canStart:()=>true,exportSamples:()=>({video:new Set(['first']),group:new Set(['first','second'])}),
+      refreshSession:async r=>refreshes.push(r)}},
     fetch:(url,options)=>new Promise(resolve=>calls.push({url,options,resolve}))});
   const run=code=>vm.runInContext(code,context);
-  run(source.slice(source.indexOf('function updateHeadButtons('),source.indexOf("el('head-first').onclick")));
+  run(source.slice(source.indexOf('function canEditHead('),source.indexOf("el('head-first').onclick")));
+  run(source.slice(source.indexOf('function trackApplication('),source.indexOf("el('head-auto').onclick")));
+  run(source.slice(source.indexOf('function renderAnchors('),source.indexOf('function identityPair(')));
   context.updateHeadButtons();return {context,el,calls,refreshes,video,run};
 }
 test('head edits replace the choice on one frame, allow individual cancellation, and submit one scoped batch',async()=>{
@@ -116,7 +122,10 @@ test('head edits replace the choice on one frame, allow individual cancellation,
   assert.equal(el('head-staged-list').children.length,3);
   context.latest={sample:'another',token:'other'};run('renderStaged()');assert.equal(el('head-staged').hidden,true);
   context.latest={sample:'first',token:'session'};run('renderStaged()');
-  const retry=el('head-apply').onclick();calls[1].resolve({ok:true,json:async()=>({ok:true})});await retry;
+  const retry=el('head-apply').onclick();calls[1].resolve({ok:true,json:async()=>({ok:true,sample:'new'})});await retry;
+  run("trackApplication({status:'running',sample:'new'});trackApplication({status:'complete',sample:'other'})");
+  assert.equal(run('stagedReviews.size'),1);
+  run("trackApplication({status:'complete',sample:'new'});renderStaged()");
   assert.equal(refreshes.length,1);assert.equal(el('head-staged').hidden,true);
 });
 test('seeking and read-only results cannot stage head choices, and clearing discards all items',()=>{
@@ -124,6 +133,108 @@ test('seeking and read-only results cannot stage head choices, and clearing disc
   video.seeking=true;el('head-a').onclick();assert.equal(run('stagedReviews.size'),0);
   video.seeking=false;el('head-a').onclick();el('head-clear').onclick();assert.equal(run('stagedReviews.size'),0);
   context.latest.read_only=true;context.updateHeadButtons();assert.equal(el('head-a').disabled,true);
+});
+
+test('replacing confirmed marks is one cancellable edit, limited to the chosen worm and frame',async()=>{
+  const {context,el,calls,run}=headReview();
+  context.headAnchors={1:[{id:'other-worm',frame:37}],2:[
+    {id:'old',frame:37},{id:'also-old',frame:37},{id:'other-frame',frame:39}]};
+  context.rowAt=()=>({head_review_allowed:true,endpoint_labels:['H','T']});
+  run('renderStaged()');
+  const anchors=el('head-anchor-list'), edits=el('head-staged-list');
+  el('head-b').onclick();
+  assert.equal(edits.children.length,1);
+  assert.match(edits.children[0].textContent,/替换.*2.*T/);
+  assert.deepEqual(anchors.children.map(row=>row.children[1].disabled),[true,true,false]);
+  edits.children[0].children[0].onclick();
+  assert.equal(anchors.children[0].children[1].disabled,false);
+  await el('head-apply').onclick();
+  assert.equal(calls.length,0);
+  anchors.children[0].children[1].onclick();
+  el('head-a').onclick();el('head-b').onclick();
+  assert.equal(edits.children.length,1);
+  const apply=el('head-apply').onclick();
+  assert.deepEqual(JSON.parse(calls[0].options.body),{sample:'first',worm_id:2,
+    add:[{frame:37,endpoint:1}],remove_ids:['old','also-old']});
+  calls[0].resolve({ok:true,json:async()=>({ok:true,sample:'new'})});await apply;
+  run("trackApplication({status:'failed',sample:'new'});renderStaged()");
+  assert.equal(run('stagedReviews.size'),1);
+  assert.equal(context.headAnchors[2].length,3);
+});
+
+test('export badges and actions cover only requested edits and never silently use old data after failure',async()=>{
+  const {context,el,run}=headReview(), files=[];
+  el('head-a').onclick();
+  run("worm=3;stageReview('remove:old',{id:'old',frame:1})");
+  run("latest.sample=timeline.sample='second';stageReview('remove:b',{id:'b',frame:1})");
+  run("latest.sample=timeline.sample='first';worm=2;renderStaged()");
+  for(const [id,n] of Object.entries({'summary-export':1,'summary-export-all':2,'export-video':2,'export-group':3}))
+    assert.equal(el(id).dataset.reviewCount,n+' 项修正未应用');
+  const start=wormId=>context.exportMetrics({samples:new Set(['first']),wormId,label:'单虫',download:r=>files.push(r)});
+  start(9);assert.equal(files.length,1);
+  start(2);assert.equal(el('review-export-dialog').open,true);
+  assert.match(el('review-export-versions').children[0].textContent,/first.*线虫 2/);
+  el('review-export-cancel').onclick();assert.equal(files.length,1);
+  start(2);el('review-export-old').onclick();
+  assert.equal(files.length,2);assert.equal(files[1].size,0);
+  assert.equal(run('stagedReviews.size'),3);
+  context.window.StudioWorkspace.recomputeExport=async()=>{throw Error('计算失败');};
+  start(2);await el('review-export-new').onclick();
+  assert.match(el('review-export-status').textContent,/暂存.*保留.*计算失败/);
+  assert.equal(files.length,2);assert.equal(run('stagedReviews.size'),3);
+  const updated=new Map([['first',{sample:'new'}]]);
+  context.window.StudioWorkspace.recomputeExport=async()=>updated;
+  await el('review-export-new').onclick();
+  assert.equal(files[2],updated);assert.equal(run('stagedReviews.size'),2);
+  assert.equal(el('summary-export').dataset.reviewCount,undefined);
+  assert.equal(el('summary-export-all').dataset.reviewCount,'1 项修正未应用');
+});
+
+test('head choices cannot be staged or applied while saved anchors are unavailable',async()=>{
+  const {context,el,calls,run}=headReview();
+  context.headAnchors=null;
+  context.updateHeadButtons();
+  assert.equal(el('head-b').disabled,true);
+  el('head-b').onclick();
+  assert.equal(run('stagedReviews.size'),0);
+  context.headAnchors={};context.updateHeadButtons();
+  el('head-a').onclick();context.headAnchors=null;
+  run('renderStaged()');
+  assert.equal(el('head-apply').disabled,true);
+  await el('head-apply').onclick();
+  assert.equal(calls.length,0);
+});
+
+test('identity decisions pin the original edge and review, reject double clicks, and ignore stale replies',async()=>{
+  const {context,el,calls,refreshes,run}=headReview();
+  const source=fs.readFileSync(require.resolve('../web/studio-results.js'),'utf8');
+  context.identityEdge={id:'A'};
+  context.stopIdentity=()=>{};
+  let closes=0;
+  el('identity-dialog').close=()=>closes++;
+  run(source.slice(source.indexOf('let submittingIdentity='),source.indexOf('function seek(')));
+  const first=el('identity-same').onclick();
+  for(const key of ['edge','same','different','unknown','undo'])assert.equal(el('identity-'+key).disabled,true);
+  await el('identity-different').onclick();
+  assert.equal(calls.length,1);
+  assert.equal(calls[0].url,'/api/review-identity');
+  assert.equal(calls[0].options.headers['X-Annotation-Token'],'session');
+  assert.deepEqual(JSON.parse(calls[0].options.body),{sample:'first',link_id:'A',decision:'same'});
+  context.identityEdge={id:'B',review:{id:'review-B'}};
+  calls[0].resolve({ok:true,json:async()=>({ok:true})});await first;
+  assert.equal(closes,0);assert.equal(refreshes.length,0);
+  assert.equal(el('identity-edge').disabled,false);
+  const undo=el('identity-undo').onclick();
+  assert.equal(calls[1].url,'/api/remove-identity-review');
+  assert.deepEqual(JSON.parse(calls[1].options.body),{sample:'first',review_id:'review-B'});
+  calls[1].resolve({ok:false,json:async()=>({error:'重试'})});await undo;
+  assert.equal(el('identity-message').textContent,'重试');
+  assert.equal(el('identity-undo').disabled,false);
+  const retry=el('identity-undo').onclick();
+  calls[2].resolve({ok:true,json:async()=>({ok:true})});await retry;
+  assert.equal(closes,1);assert.equal(refreshes.length,1);
+  context.latest.read_only=true;
+  await el('identity-same').onclick();assert.equal(calls.length,3);
 });
 
 test('the scrubber keeps all uncertain intervals yellow while filters and annotation follow the selected worm',async()=>{
@@ -171,7 +282,7 @@ test('the review banner opens the recommended frame for the selected worm and hi
  const subject={worm_id:2,head:{confirmation_needed:false},metrics:[]};
  const report={worms:[subject],review_plan:{intervals:[]}};
  const ctx=vm.createContext({el,text:(id,v)=>{el(id).textContent=v},timeline:null,latest:{sample:'sample',phenotypes:report},
-  renderPhenotypes:{selected:()=>2},openFrame:(...args)=>calls.push(args)});
+  renderPhenotypes:{selected:()=>2},updateExportBadges(){},openFrame:(...args)=>calls.push(args)});
  vm.runInContext(source.slice(source.indexOf('function updateReviewAction()'),source.indexOf('  function openFrame(')),ctx);
  ctx.updateReviewAction();assert.equal(el('review-action-bar').hidden,true);
  report.review_plan.intervals=[{worm_id:9,target:1},{worm_id:2,target:4,action:'inspect'},{worm_id:2,target:7,action:'confirm_head'}];

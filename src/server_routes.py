@@ -579,8 +579,8 @@ def create_server(annotation=None, progress=None, *, root=PROJECT_ROOT, annotati
                         settings=remove_identity_review(root,body.get('sample'),body.get('review_id'))
                     elif self.path=='/api/apply-head-reviews':
                         if progress.data.get('read_only'): raise ValueError('只读结果不能提交头尾修正')
-                        from workspace_sessions import apply_head_reviews
-                        settings = apply_head_reviews(root, sample, body.get('worm_id'), body.get('add'), body.get('remove_ids'))
+                        from workspace_sessions import apply_head_review_groups
+                        settings = apply_head_review_groups(root, sample, body.get('reviews', [body]))
                     elif self.path=='/api/confirm-head':
                         settings=confirm_head(root,body.get('sample'),body.get('worm_id'),body.get('frame'),body.get('endpoint'))
                     else:
@@ -588,6 +588,9 @@ def create_server(annotation=None, progress=None, *, root=PROJECT_ROOT, annotati
                         settings=remove_head(root,body.get('sample'),body.get('worm_id'),body.get('anchor_id'))
                 else: _,settings=load_config(root,body.get('sample'))
                 progress.queue_result(sample, run, settings)
+                if self.path == '/api/apply-head-reviews':
+                    self.respond(200, dict(ok=True, sample=settings['sample']))
+                    return
             self.respond(200,dict(ok=True));return
 
         def post_annotation_action(self):
@@ -810,6 +813,7 @@ def create_server(annotation=None, progress=None, *, root=PROJECT_ROOT, annotati
             '/channel-review.js': 'channel-review.js',
             '/studio.js': 'studio.js',
             '/studio-results.js': 'studio-results.js',
+            '/review-export.js': 'review-export.js',
             '/result-navigation.js': 'result-navigation.js',
             '/result-viewport.js': 'result-viewport.js',
             '/result-player.js': 'result-player.js',

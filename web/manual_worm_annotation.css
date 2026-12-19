@@ -20,6 +20,9 @@
 .calibration-guide{font-size:12px;color:#59634f;line-height:1.8;margin:9px 0}
 ol.calibration-guide{padding-left:20px}
 .calibration summary{font-size:12px;font-weight:600;color:var(--ink);line-height:1.7}
+#saved-calibration { margin:8px 0 0; color:var(--accent); font-variant-numeric:tabular-nums; }
+#saved-calibration:not([hidden]) + #calibration-info { margin:4px 0 8px; color:#8b510a; }
+.annotation-page .annotation-footer #apply-calibration { justify-content:center; min-width:0; white-space:nowrap; }
 .required-tag{color:#795316;background:#fff2d6}
 .readiness-card{border:1px solid #dce3d1;background:#f8faf4;border-radius:10px;padding:13px;margin-bottom:24px}
 .readiness-card .section-title{margin-bottom:8px}
@@ -59,3 +62,11 @@ ol.calibration-guide{padding-left:20px}
 #canvas-hint { display:inline-block; margin-top:8px; padding:5px 12px; border-radius:6px; background:#203a31ed; color:white; font-size:13px; }
 #canvas-hint[hidden] { display:none; }
 #annotation-metrics-chamber { width:min(10em,65%); min-height:32px; }
+#polygon-dialog { margin:auto; width:min(384px,94vw); padding:20px; border:1px solid var(--border); border-radius:12px; color:var(--ink); }
+#polygon-dialog::backdrop { background:#152b2366; }
+#polygon-title { font-size:16px; }
+#polygon-detail { margin:10px 0 18px; line-height:1.65; color:#536459; }
+.polygon-actions { display:flex; align-items:center; justify-content:flex-end; flex-wrap:wrap; gap:8px; }
+.polygon-actions button { padding:8px 12px; min-width:0; font-size:13px; }
+#polygon-discard { margin-right:auto; color:#a13e30; }
+#polygon-dialog button:focus-visible { outline:2px solid var(--accent); }

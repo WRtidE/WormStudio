@@ -29,23 +29,30 @@ test('unconfirmed masks do not trigger a measurement request',async()=>{
  await f.run('calculateFrameMetrics()');f.run('refreshFrameMetrics()');assert.equal(f.nodes.get('#calculate-frame-metrics').disabled,true);
 });
 
-test('scrubbing reads previews only, then saves the old frame before switching once',async()=>{
+test('scrubbing saves once and keeps the preview until the new image and draft are ready without navigation',async()=>{
  const nodes=new Map();
  const $=id=>{
   if(!nodes.has(id))nodes.set(id,{value:'',checked:false,getContext:()=>({drawImage(){}})});
   return nodes.get(id);
  };
- let finishDraft,finishPreview,handoff;
+ let finishDraft,finishPreview,finishImage,finishRead,handoff;
  const calls=[];
+ const original={id:'base',style:{cssText:'width:300px'},replaceWith(image){calls.push(image.src);}};
  const context=vm.createContext({$,state:{token:'old',frame:3,frame_count:12},step:2,
+  base:original,history:['old'],navigationPointers:new Map(),canvasHint(){},render(){calls.push('paint');},active:()=>null,
+  Image:class{style={};naturalWidth=100;naturalHeight=50;decode(){return new Promise(resolve=>{finishImage=resolve;})}},
+  readFrameDraft:()=>new Promise(resolve=>{finishRead=resolve;}),
+  readAnnotationState:async()=>({token:'new',frame:9,width:100,height:50,frame_count:12}),
+  decodeDraftObjects:async d=>d.objects,enhancedRequest:null,
+  initDrafts:async(transition,draft)=>{calls.push(draft.decoded[0]);},
   busy:false,saved:false,allowLeave:false,W:100,H:50,zoom:2,panX:18,panY:-3,viewport:{scrollLeft:24,scrollTop:6},roi:[0,0,80,50],selected:1,
   calibration:{frame:3,points:[[0,0],[50,0]],length_um:25},
-  frameMetricsScaleReady:()=>true,setBusy:v=>{context.busy=v;},say(){},
+  frameMetricsScaleReady:()=>true,blockForPolygon:()=>false,setBusy:v=>{context.busy=v;},say(){},
   fetch:async url=>{calls.push(url);return {ok:true,blob:()=>new Promise(r=>{finishPreview=r;})};},
   createImageBitmap:async()=>({close(){}}),draftSaver:{mark(){},flush:()=>new Promise(r=>{finishDraft=r;}),stop(){}},
   annotationPost:async(url,body)=>{calls.push([url,body.frame]);return {token:'new'};},
   window:{history:{replaceState:value=>{handoff=value.annotationSwitch;}}},
-  location:{reload:()=>calls.push('reload')}
+  location:{reload:()=>assert.fail('must not navigate')}
  });
  const run=js=>vm.runInContext(js,context);
  run(source.slice(source.indexOf('const anchorSlider='),source.indexOf("$('#pan-tool').onclick")));
@@ -57,11 +64,68 @@ test('scrubbing reads previews only, then saves the old frame before switching o
  await run('switchAnchor(8)');
  finishPreview();await preview;
  assert.notEqual($('#anchor-preview').hidden,false);
- finishDraft();await change;
- assert.deepEqual(calls,['/api/scrub-preview?frame=6',['/api/annotation-frame',9],'reload']);
+ $('#anchor-preview').hidden=false;
+ finishDraft();await new Promise(setImmediate);
+ assert.equal(context.busy,true);assert.equal(context.base,original);assert.equal(context.draftSaver,null);
+ finishRead({body:{objects:['new mask']}});await new Promise(setImmediate);
+ assert.equal($('#anchor-preview').hidden,false);assert.equal(context.base,original);
+ finishImage();await change;
+ assert.deepEqual(calls,['/api/scrub-preview?frame=6',['/api/annotation-frame',9],'new mask','paint','/image.png?frame=9']);
+ assert.equal(context.base.style.cssText,original.style.cssText);assert.equal(context.history.length,0);
+ assert.equal(context.state.frame,9);assert.equal(context.state.token,'new');
+ assert.equal($('#anchor-preview').hidden,true);assert.equal(context.busy,false);
  assert.equal(handoff.fromFrame,3);assert.deepEqual({...handoff.view},{zoom:2,fit:false,panX:18,panY:-3,left:24,top:6});
  assert.equal(handoff.token,'new');assert.equal(handoff.step,2);assert.equal(handoff.units.scale,'0.5');
  assert.equal(handoff.units.calibration.frame,3);assert.equal(handoff.objects,undefined);
+});
+
+test('a late preview cannot cover a later drag to the same position',async()=>{
+ const painted=[],nodes=new Map(),pending=[];
+ const $=id=>{
+  if(!nodes.has(id))nodes.set(id,{getContext:()=>({drawImage:b=>painted.push(b.id)})});
+  return nodes.get(id);
+ };
+ const ctx=vm.createContext({$,state:{frame:0,frame_count:10,token:'old'},busy:false,saved:false,
+  fetch:()=>new Promise(resolve=>pending.push(id=>resolve({ok:true,blob:async()=>id}))),
+  createImageBitmap:async id=>({id,close(){}})});
+ vm.runInContext(source.slice(source.indexOf('const anchorSlider='),source.indexOf('async function prepareAnchor(')),ctx);
+ const reading=ctx.previewAnchor(5);
+ ctx.resetFramePicker();ctx.state.token='new';
+ await ctx.previewAnchor(5);
+ pending.shift()('old');await new Promise(setImmediate);
+ assert.deepEqual(painted,[]);
+ pending.shift()('new');await reading;
+ assert.deepEqual(painted,['new']);
+});
+
+test('failed switches keep the old editor only while its server token is still valid',async()=>{
+ for(const outcome of ['unsaved','rejected','lost-response','stale-image']){
+  const nodes=new Map(),$=id=>{
+   if(!nodes.has(id))nodes.set(id,{replaceChildren(link){this.link=link;}});
+   return nodes.get(id);
+  };
+  let stopped=false,posts=0,reloads=0;
+  const ctx=vm.createContext({$,state:{token:'old',frame:3,frame_count:10},busy:false,saved:false,
+   document:{createElement:()=>({})},window:{history:{replaceState(){}}},location:{reload:()=>reloads++},
+   step:1,roi:null,selected:1,zoom:1,panX:0,panY:0,viewport:{},frameMetricsScaleReady:()=>false,
+   setBusy:v=>{ctx.busy=v;},blockForPolygon:()=>false,say(){},
+   draftSaver:{mark(){},stop(){stopped=true;},async flush(){if(outcome==='unsaved')throw Error('unsaved');}},
+   annotationPost:async()=>{posts++;if(outcome==='stale-image')return {token:'new'};throw Error('failed');},
+   readAnnotationState:async()=>({token:outcome==='rejected'?'old':'changed'}),
+   Image:class{async decode(){}},readFrameDraft:async()=>({body:null})});
+  vm.runInContext(source.slice(source.indexOf('const anchorSlider='),source.indexOf("$('#pan-tool').onclick")),ctx);
+  await ctx.switchAnchor(7);
+  const locked=['lost-response','stale-image'].includes(outcome);
+  assert.equal(posts,outcome==='unsaved'?0:1);
+  assert.equal(ctx.busy,locked);
+  assert.equal(stopped,locked);
+  assert.equal(reloads,0);
+  if(locked){
+   assert.equal(ctx.draftSaver,null);
+   $('#anchor-position').link.onclick({preventDefault(){}});
+   assert.equal(reloads,1);
+  }else assert.equal($('#anchor-slider').value,3);
+ }
 });
 
 test('switching recognition frames carries calibration but restores only destination masks',async()=>{

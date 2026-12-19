@@ -20,6 +20,7 @@ const sourceGpu = process.platform === 'win32' && process.arch === 'x64' && conf
   ? gpuPlatform.workspaceGpu(workspace, configuredPython) : null;
 const python = sourceGpu?.readyPython() || configuredPython;
 const viewer = process.env.WORM_STUDIO_VIEW_URL;
+const updateLaunch = viewer ? {} : appUpdate.startup(app.getPath('userData'));
 if (viewer && !/^http:\/\/127\.0\.0\.1:\d+\/(?:progress)?$/.test(viewer)) throw Error('无效的本地页面地址');
 
 const title = 'WormStudio · 线虫分析';
@@ -80,7 +81,7 @@ function initUpdates() {
   handle('updates:auto', fromSettings, value => updates.setAuto(value));
   handle('updates:download', fromSettings, () => updates.download());
   handle('updates:install', fromSettings, () => updates.install());
-  handle('updates:reveal', fromSettings, () => { if (updates.downloaded) shell.showItemInFolder(updates.downloaded); });
+  handle('updates:reveal', fromSettings, () => updates.reveal(file => shell.showItemInFolder(file)));
   handle('updates:workspace', fromSettings, () => shell.openPath(workspace));
   const gpuHelper = path.join(workspace, 'tools', 'release', 'windows_gpu.py');
   const gpuSupported = () => process.platform === 'win32' && Boolean(python);
@@ -220,18 +221,24 @@ async function closeWindow(release = null) {
       // Keep Electron alive until Chromium accepts the close and the helper has started.
       const closed = new Promise(resolve => { pendingUpdate = resolve; });
       closing = true;
+      let handedOff = false;
       try {
         win.close();
-        if (await closed) await update.start();
-        else await update.discard();
+        if (await closed) {
+          await update.start();
+          handedOff = true;
+        }
       } catch (error) {
         closing = !win;
-        await update.discard();
         if (win) throw error;
         dialog.showErrorBox('无法启动更新', error.message);
       } finally {
         pendingUpdate = null;
-        if (!win) app.quit();
+        try {
+          if (!handedOff) await update.discard();
+        } finally {
+          if (!win) app.quit();
+        }
       }
       return;
     }
@@ -351,11 +358,20 @@ function launch() {
     const match = /^Worm Studio: (http:\/\/127\.0\.0\.1:\d+\/studio)$/.exec(line);
     if (!match || origin || closing) return;
     origin = new URL(match[1]).origin;
-    win.loadURL(match[1]).then(() => {
+    win.loadURL(match[1]).then(async () => {
       if (!win || closing) return;
+      if (updateLaunch.confirm) {
+        const ready = await win.webContents.executeJavaScript('Boolean(window.StudioWorkspace)');
+        if (!win || closing) return;
+        if (!ready || backend.exitCode !== null || backend.signalCode !== null) throw Error('新版工作台没有完成加载');
+      }
       win.show();
-      if (supportsDesktopShortcut) void desktopShortcut(true);
-    }, fail);
+      updateLaunch.confirm?.(require('./package.json').version);
+      if (updateLaunch.restored) {
+        void dialog.showMessageBox(win, {type:'warning', message:'新版启动失败，已恢复到更新前的版本。',
+          detail:'可以继续使用当前版本，稍后在设置中重新检查更新。', buttons:['知道了']});
+      } else if (supportsDesktopShortcut) void desktopShortcut(true);
+    }).catch(fail);
   });
 }
 

@@ -57,22 +57,51 @@ if ($Launch) {
     Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -ArgumentList $arguments -WindowStyle Hidden -WorkingDirectory $PSHOME
     exit 0
 }
+
+function Move-ApplicationDirectory([string]$Source, [string]$Destination) {
+    $deadline = [DateTime]::UtcNow.AddSeconds(30)
+    while ($true) {
+        try { [IO.Directory]::Move($Source, $Destination); return }
+        catch { if ([DateTime]::UtcNow -ge $deadline) { throw }; Start-Sleep -Milliseconds 500 }
+    }
+}
+
+function Wait-WorkspaceReady($Application) {
+    $marker = Join-Path ([IO.Path]::GetDirectoryName($Plan)) 'ready'
+    $expected = '{0}:{1}' -f $Application.Id, $config.version
+    $deadline = [DateTime]::UtcNow.AddMinutes(10)
+    while (!$Application.WaitForExit(250)) {
+        if ([IO.File]::Exists($marker) -and [IO.File]::ReadAllText($marker) -ceq $expected) {
+            if (!$Application.WaitForExit(500)) { return }
+            break
+        }
+        if ([DateTime]::UtcNow -ge $deadline) {
+            throw "Startup unconfirmed. Application still running. Backup: $backup"
+        }
+    }
+    throw ('New application exited before startup completed. Exit code: '+$Application.ExitCode)
+}
+
 try {
     'Waiting for WormStudio to exit.' | Set-Content -LiteralPath $config.log -Encoding UTF8
     $process = Get-Process -Id $config.parentPid -ErrorAction SilentlyContinue
     if ($process -and !$process.WaitForExit(120000)) { throw 'Application did not exit; update cancelled' }
     # Keep the complete old application; never merge old and new program files.
-    $deadline = [DateTime]::UtcNow.AddSeconds(30)
-    while ($true) {
-        try { [IO.Directory]::Move($target, $backup); break }
-        catch { if ([DateTime]::UtcNow -ge $deadline) { throw }; Start-Sleep -Milliseconds 500 }
-    }
+    Move-ApplicationDirectory $target $backup
+    $application = $null
     try {
         [IO.Directory]::Move($stage, $target)
-        Start-Process -FilePath (Join-Path $target 'WormStudio.exe') -WorkingDirectory $target -WindowStyle Hidden -ErrorAction Stop
+        $env:WORM_STUDIO_UPDATE_ID = $stageName.Substring(6)
+        try {
+            $application = Start-Process -FilePath (Join-Path $target 'WormStudio.exe') -WorkingDirectory $target -WindowStyle Hidden -PassThru -ErrorAction Stop
+        } finally { $env:WORM_STUDIO_UPDATE_ID = $null }
+        Wait-WorkspaceReady $application
     } catch {
-        if (Test-Path -LiteralPath $target) { [IO.Directory]::Move($target, $stage) }
-        [IO.Directory]::Move($backup, $target)
+        # Setup may still be fetching components. Never swap out a live application.
+        if ($application -and !$application.HasExited) { throw }
+        if (Test-Path -LiteralPath $target) { Move-ApplicationDirectory $target $stage }
+        Move-ApplicationDirectory $backup $target
+        $env:WORM_STUDIO_UPDATE_ROLLBACK = '1'
         Start-Process -FilePath (Join-Path $target 'WormStudio.exe') -WorkingDirectory $target -WindowStyle Hidden
         throw
     }
@@ -87,7 +116,7 @@ try {
     exit 1
 }
 
-# Once the new executable has started, keep the rollback copy for this update.
+# Only a confirmed workspace can replace the last known good backup.
 # Only retire the specific backup recorded by the previous successful update.
 $record = Join-Path $cache 'last-backup.txt'
 try {
